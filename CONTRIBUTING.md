@@ -1,8 +1,8 @@
 # Working practices
 
 ## Branches and pull requests
-- One branch per build day: `day-07-ingestion`. Never commit or push to `main` directly.
-- Open a pull request at the end of each day using the template; merge after CI is green
+- One branch per change, named `<type>/<topic>`: `feat/llm-gateway`. Never commit or push to `main` directly.
+- Open a pull request for each change using the template; merge after CI is green
   and you have reviewed it yourself.
 - Protect `main` on GitHub: require a pull request, passing CI checks, and no force pushes.
 
@@ -11,7 +11,7 @@
 Examples: `feat(rag): add hybrid retrieval with RRF`, `fix(auth): revoke family on token reuse`.
 
 ## Releases
-Tag milestones with semantic versions: `v0.1.0` (Milestone 1), `v0.2.0` (Milestone 2), `v1.0.0` (Day 40).
+Tag milestones with semantic versions: `v0.1.0` (Milestone 1), `v0.2.0` (Milestone 2), `v1.0.0` (first full release).
 Keep `CHANGELOG.md` updated per release.
 
 ## Reviews
