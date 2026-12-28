@@ -2,7 +2,7 @@
 
 ## Working practices (see CONTRIBUTING.md)
 - Start each task in plan mode; implement only after the owner approves the plan.
-- Work on the day branch (`day-NN-<topic>`); never commit to or push `main` (a hook blocks it).
+- Work on a branch named `<type>/<topic>`; never commit to or push `main` (a hook blocks it).
 - Conventional Commits; one commit per task.
 - Before a pull request: review the diff with the `code-reviewer` subagent (or `/code-review`)
   against REVIEW.md, fix High findings, then open the PR with the template.
