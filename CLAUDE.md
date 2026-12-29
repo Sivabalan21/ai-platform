@@ -54,7 +54,7 @@
   `infra/`, `evals/`, `docs/adr/`.
 - Small typed functions, explicit dependencies (FastAPI `Depends`), no global state.
 - Tests next to the feature in `api/tests/<area>/`. Integration tests use the docker stack.
-- Commits: one per task, imperative mood, e.g. "Add RLS policies for documents".
+- Commits: one per task, imperative mood, e.g. `feat(tenancy): add RLS policies for documents`.
 - Use cheap/small models during development; strong models only for eval runs and demos.
 
 ## Common commands (Makefile)

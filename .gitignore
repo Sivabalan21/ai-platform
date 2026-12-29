@@ -1,7 +1,26 @@
+# Secrets and credentials
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
+.envrc
 *.pem
+*.key
+*.p12
+*.tfvars
+.aws/
+credentials.json
+client_secret*.json
+*service-account*.json
+
+# Coverage and logs
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+coverage/
+*.log
+
+# Build output and caches
 __pycache__/
 .venv/
 .mypy_cache/
