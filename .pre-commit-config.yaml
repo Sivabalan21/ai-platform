@@ -1,0 +1,34 @@
+# Checks that run on every commit. Set up once per clone: uv run --project api pre-commit install
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+        exclude: ^LICENSE$
+      - id: trailing-whitespace
+      - id: check-merge-conflict
+
+  # These run through uv, so versions come from api/uv.lock and match CI.
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --project api ruff check --fix
+        language: system
+        files: ^api/.*\.py$
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --project api ruff format
+        language: system
+        files: ^api/.*\.py$
+      - id: mypy
+        name: mypy
+        entry: uv run --directory api mypy
+        language: system
+        files: ^api/(app/.*\.py|pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+      - id: detect-secrets
+        name: detect-secrets
+        entry: uv run --project api detect-secrets-hook --baseline .secrets.baseline
+        language: system
+        exclude: ^(api/uv\.lock|\.secrets\.baseline)$
