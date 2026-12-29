@@ -9,9 +9,18 @@ updates:
       python-minor-and-patch:
         update-types: [minor, patch]
 
+  # CI does not start the Compose stack, so test these with `make up` before merging.
   - package-ecosystem: docker-compose
     directory: /infra
     schedule: { interval: weekly }
+    ignore:
+      # A new major Postgres cannot read existing data files, and Redis 7 is fixed by our stack rules.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
+      # Langfuse pins a ClickHouse version, so change it only when Langfuse does.
+      - dependency-name: clickhouse/clickhouse-server
     commit-message: { prefix: "chore(deps)" }
     groups:
       images-minor-and-patch:
