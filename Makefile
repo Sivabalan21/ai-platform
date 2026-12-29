@@ -24,10 +24,10 @@ lint: ## Check code style and formatting
 typecheck: ## Check types
 	$(UV_RUN) mypy
 
-# These fail on purpose until the feature behind them exists.
-migrate: ## Apply database migrations (not available yet)
-	@echo "make migrate: there are no migrations yet" >&2; exit 1
+migrate: ## Apply database migrations (needs `make up`)
+	$(UV_RUN) alembic upgrade head
 
+# These fail on purpose until the feature behind them exists.
 seed: ## Load sample data (not available yet)
 	@echo "make seed: there is no sample data yet" >&2; exit 1
 
