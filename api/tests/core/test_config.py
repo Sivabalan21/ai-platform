@@ -23,6 +23,8 @@ def test_missing_setting_fails_without_printing_other_values(
         ("redis_url", "redis://:fragment/rest@localhost:6379/0"),
         ("database_url", "postgresql+asyncpg://u:a@b:fragment@localhost:5433/x"),
         ("database_url", "postgresql+asyncpg://u:pw@localhost:fragment/x"),
+        ("database_url", "postgresql+asyncpg://u@localhost/x?port=5433;password=fragment"),
+        ("database_url", "fragment://u:pw@localhost/x"),
         ("database_url", "fragment"),
     ],
 )

@@ -7,6 +7,7 @@ not determined bypasses; the GitHub ruleset on `main` is the real protection.
 Known limits: git inside a quoted "$(...)", a `cd` inside (...) that leaks out, local merges
 or cherry-picks on main (pushing them is still blocked), a branch name held in a variable,
 long options such as `sudo --user NAME`, and heredocs sent to a shell by its full path.
+Deleting a branch and recreating it in one command is blocked on main; use two commands.
 """
 
 import json

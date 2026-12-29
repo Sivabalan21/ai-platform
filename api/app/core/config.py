@@ -5,8 +5,8 @@ from typing import Literal
 
 from pydantic import SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from redis.asyncio.connection import parse_url
-from sqlalchemy import make_url
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import create_async_engine
 
 ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
 
@@ -32,15 +32,17 @@ class Settings(BaseSettings):
 
     @field_validator("database_url", "redis_url")
     @classmethod
-    def url_must_parse(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
+    def url_must_be_usable(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
         """Fail here, because later URL errors quote part of the password in the startup log.
 
-        Each URL is checked by the library that will use it, because parsers disagree about
-        passwords that contain characters such as @ and :.
+        Build the real client, which does not connect, because a separate parser can accept a
+        URL that the client later rejects.
         """
-        parse = make_url if info.field_name == "database_url" else parse_url
+        build = create_async_engine if info.field_name == "database_url" else Redis.from_url
         try:
-            parse(value.get_secret_value())
+            build(value.get_secret_value())
         except Exception:
-            raise ValueError("not a valid URL; percent-encode special characters") from None
+            raise ValueError(
+                "not a valid URL; check the scheme and options, percent-encode special characters"
+            ) from None
         return value
