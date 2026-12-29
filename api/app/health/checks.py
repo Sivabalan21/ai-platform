@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from app.core.dependencies import EngineDep, RedisDep
 
-TIMEOUT_SECONDS = 2.0
+TIMEOUT_SECONDS = 1.0  # per check, so /health answers within about 2 seconds
 
 Ping = Callable[[], Awaitable[None]]
 

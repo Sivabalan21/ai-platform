@@ -102,7 +102,9 @@ services:
       MC_CONFIG_DIR: /tmp/mc
     entrypoint: ["mc", "mb", "--ignore-existing", "store/documents", "store/langfuse"]
 
-  # --- Langfuse (LLM tracing) and its own storage ---
+  # --- Langfuse (LLM tracing) ---
+  # It has its own databases but shares our MinIO login. Give it a user limited to its own
+  # bucket before real documents are stored.
   langfuse-web:
     <<: *langfuse
     image: langfuse/langfuse:4.106.0

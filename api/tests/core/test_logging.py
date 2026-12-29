@@ -18,10 +18,12 @@ def test_log_line_is_json() -> None:
 
 
 def test_exception_type_is_logged_but_not_its_text() -> None:
+    # Built at runtime, because the logged stack includes this file's source lines.
+    private_text = "-".join(["private", "host"])
     try:
-        raise ConnectionError("private-host refused")
+        raise ConnectionError(private_text)
     except ConnectionError:
         line = JsonFormatter().format(make_record("failed", with_error=True))
 
     assert json.loads(line)["error_type"] == "ConnectionError"
-    assert "private-host refused" not in json.loads(line)["message"]
+    assert private_text not in line

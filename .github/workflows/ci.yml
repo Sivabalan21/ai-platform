@@ -45,7 +45,7 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Same images and ports as infra/docker-compose.yml.
+    # Same images and ports as infra/docker-compose.yml. Update both together: Dependabot may not.
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg16

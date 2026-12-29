@@ -8,7 +8,7 @@ from app.core.config import Settings
 
 @pytest.fixture
 def settings() -> Settings:
-    """The local Docker stack by default; CI sets the environment variables."""
+    """Defaults match the local stack and CI; environment variables override them."""
     local_login = "app_user:app_password"  # local-only placeholder from .env.example
     database_url = os.environ.get(
         "DATABASE_URL", f"postgresql+asyncpg://{local_login}@localhost:5433/platform"

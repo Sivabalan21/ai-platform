@@ -30,6 +30,18 @@ async def test_returns_200_when_everything_works(settings: Settings) -> None:
     assert response.json() == {"postgres": "ok", "redis": "ok"}
 
 
+async def test_real_app_reaches_the_real_services(settings: Settings) -> None:
+    """No fakes: covers startup, the shared connections and both checks (needs `make up`)."""
+    app = create_app(settings)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+    ):
+        response = await client.get("/health")
+
+    assert response.status_code == 200
+
+
 @pytest.mark.parametrize(
     ("postgres", "redis", "expected"),
     [
