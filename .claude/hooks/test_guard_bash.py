@@ -62,6 +62,9 @@ class GuardTest(unittest.TestCase):
                 "git switch main && git commit -m x",
                 "git push origin main 'unclosed",
                 "git push origin heads/main",
+                "git push origin main>/dev/null",
+                "git push origin HEAD:main>/dev/null 2>&1",
+                "until git push origin main; do sleep 1; done",
                 "bash <<'EOF'\ngit push origin main\nEOF",
                 "cat > n.md <<'EOF'\ntext\nEOF\ngit push origin main",
                 "git status # note\ngit push origin main",
@@ -95,6 +98,11 @@ class GuardTest(unittest.TestCase):
             2,
         )
 
+    def test_failed_branch_creation_does_not_count_as_a_switch(self) -> None:
+        subprocess.run(["git", "-C", str(self.on_main), "branch", "taken"], check=True)
+        self.assert_all(self.on_main, ["git switch -c taken\ngit commit -m x"], 2)
+        self.assert_all(self.on_main, ["git switch -C taken && git commit -m x"], 0)
+
     def test_allows_harmless(self) -> None:
         self.assert_all(
             self.on_feature,
@@ -113,6 +121,8 @@ class GuardTest(unittest.TestCase):
                 "git commit -F - <<'EOF'\nfeat: don't break it\nEOF",
                 "git commit -m \"$(cat <<'EOF'\ndocs: 5\" screen\nEOF\n)\"",
                 "git push -ofoo origin feat/x",
+                "git commit -m 'a>b and main>x'",
+                "git push origin feat/x>/dev/null 2>&1",
                 "git push origin $(git branch --show-current)",
                 "git checkout main -- file.txt && git commit -m x",
                 f"git -C {self.other} checkout main && git commit -m x",
