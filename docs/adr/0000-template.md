@@ -2,7 +2,6 @@
 
 - Status: proposed | accepted | superseded by ADR-XXXX
 - Date: YYYY-MM-DD
-- Stage / Day: 
 
 ## Context
 What problem are we solving? What constraints matter (cost, latency, security, team size, time)?

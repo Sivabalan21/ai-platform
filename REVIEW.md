@@ -8,6 +8,10 @@ that ruff, mypy or prettier already enforce.
   without `org_id` scoping, RLS policy or an isolation test.
 - Retrieval or tool access that filters permissions AFTER ranking or not at all.
 - Any LLM call that bypasses the gateway module.
+- Prompt, response or document text written to traces or logs without `build_trace_payload()`, or when
+  the tenant's `trace_content_mode` is not `full`.
+- App database access as a superuser role, or a request transaction that does not run
+  `SET LOCAL app.current_org` before touching tenant data.
 - Secrets in code, logs, test fixtures, traces or error messages.
 - LLM-written code executed outside the sandbox; agent external writes (PRs, Jira, Slack)
   without approval and an idempotency key.
