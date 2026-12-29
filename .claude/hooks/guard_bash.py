@@ -4,8 +4,9 @@ Blocks force pushes everywhere, and commits or pushes to main in this repository
 Exit code 2 blocks the command and shows the message to Claude. This catches mistakes,
 not determined bypasses; the GitHub ruleset on `main` is the real protection.
 
-Known limits: git inside a quoted "$(...)", a `cd` inside (...) that leaks out, and local
-merges or cherry-picks on main (pushing them is still blocked).
+Known limits: git inside a quoted "$(...)", a `cd` inside (...) that leaks out, local merges
+or cherry-picks on main (pushing them is still blocked), a branch name held in a variable,
+long options such as `sudo --user NAME`, and heredocs sent to a shell by its full path.
 """
 
 import json
@@ -19,7 +20,7 @@ PROTECTED = {"main", "master"}
 SEPARATORS = set(";&|()\n")
 # Words that run the command after them, with the short options that take a value.
 PREFIXES = {
-    **dict.fromkeys(["command", "exec", "time", "nohup", "if", "then", "else", "do", "while", "!", "{"], ""),
+    **dict.fromkeys(["command", "exec", "time", "nohup", "if", "then", "else", "do", "while", "until", "!", "{"], ""),
     **{"sudo": "ugpC", "env": "uC", "timeout": "sk", "nice": "n"},
 }
 SHELLS = {"bash", "sh", "zsh"}
@@ -62,6 +63,12 @@ def strip_comments(command: str) -> str:
     return re.sub(pattern, lambda match: match[1] or "", command, flags=re.DOTALL)
 
 
+def separate_redirects(command: str) -> str:
+    """Put a space before an unquoted > or <, so `main>/dev/null` is read as `main`."""
+    pattern = r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<=[^\s\d&<>])([<>])"""
+    return re.sub(pattern, lambda match: match[1] or f" {match[2]}", command, flags=re.DOTALL)
+
+
 def unwrap(words: list[str]) -> list[str]:
     """Drop VAR=value, sudo, timeout 60 and similar from the front of a command."""
     while words and (words[0] in PREFIXES or re.match(r"\w+=", words[0])):
@@ -77,6 +84,7 @@ def unwrap(words: list[str]) -> list[str]:
 def split_commands(command: str) -> list[list[str]]:
     """Split a shell line into simple commands, respecting quotes and dropping redirections."""
     command = strip_comments(strip_heredocs(command).replace("\\\n", " "))
+    command = separate_redirects(command)
     lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -148,6 +156,9 @@ class Guard:
         if not names or (restores_files and not creates):
             return
         name = names[0]
+        forced = any(arg == "--force-create" or re.fullmatch(r"-[a-zA-Z]*[BC]", arg) for arg in args)
+        if creates and not forced and git(cwd, "rev-parse", "--verify", f"refs/heads/{name}"):
+            return  # the branch exists, so this switch will fail and leave us where we are
         if name == "-":
             name = git(cwd, "rev-parse", "--abbrev-ref", "@{-1}")
         elif not creates and ("--track" in args or "-t" in args):

@@ -17,9 +17,19 @@ def test_missing_setting_fails_without_printing_other_values(
     assert "private-value" not in str(error.value)
 
 
-@pytest.mark.parametrize("name", ["database_url", "redis_url"])
-def test_malformed_url_fails_without_printing_the_password(settings: Settings, name: str) -> None:
-    values = settings.model_dump() | {name: "redis://:fragment/rest@localhost:6379/0"}
+@pytest.mark.parametrize(
+    ("name", "url"),
+    [
+        ("redis_url", "redis://:fragment/rest@localhost:6379/0"),
+        ("database_url", "postgresql+asyncpg://u:a@b:fragment@localhost:5433/x"),
+        ("database_url", "postgresql+asyncpg://u:pw@localhost:fragment/x"),
+        ("database_url", "fragment"),
+    ],
+)
+def test_malformed_url_fails_without_printing_the_password(
+    settings: Settings, name: str, url: str
+) -> None:
+    values = settings.model_dump() | {name: url}
 
     with pytest.raises(ValidationError, match="not a valid URL") as error:
         Settings.model_validate(values)
