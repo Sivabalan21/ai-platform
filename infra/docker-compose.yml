@@ -64,7 +64,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7.4.12-alpine
+    image: redis:8.12.2-alpine
     restart: unless-stopped
     mem_limit: 256m
     ports: ["127.0.0.1:6379:6379"]
@@ -149,7 +149,7 @@ services:
       retries: 10
 
   langfuse-redis:
-    image: redis:7.4.12-alpine
+    image: redis:8.12.2-alpine
     restart: unless-stopped
     mem_limit: 256m
     command: ["redis-server", "--maxmemory-policy", "noeviction"]
