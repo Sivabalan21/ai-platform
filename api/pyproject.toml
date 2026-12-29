@@ -3,7 +3,14 @@ name = "ai-platform-api"
 version = "0.1.0"
 description = "API for the enterprise AI platform"
 requires-python = "==3.12.*"
-dependencies = []
+dependencies = [
+    "asyncpg>=0.32.0",
+    "fastapi>=0.170.1",
+    "pydantic-settings>=2.16.4",
+    "redis>=8.2.1",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "uvicorn>=0.58.0",
+]
 
 [tool.ruff]
 line-length = 100
@@ -18,6 +25,7 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
 [tool.mypy]
 strict = true
 files = ["app"]
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -28,7 +36,9 @@ addopts = "--strict-markers"
 
 [dependency-groups]
 dev = [
+    "asyncpg-stubs>=0.32.0",
     "detect-secrets>=1.5.0",
+    "httpx>=0.29.0",
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",

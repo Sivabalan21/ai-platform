@@ -1,0 +1,27 @@
+"""Builds the API. Run: uv run --directory api uvicorn app.main:create_app --factory"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.core.config import Settings
+from app.core.dependencies import open_connections
+from app.core.logging import configure_logging
+from app.health.router import router as health_router
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    config = settings or Settings()
+    configure_logging(config.log_level)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with open_connections(config) as (engine, redis):
+            app.state.engine = engine
+            app.state.redis = redis
+            yield
+
+    app = FastAPI(title="Enterprise AI Platform", lifespan=lifespan)
+    app.include_router(health_router)
+    return app
