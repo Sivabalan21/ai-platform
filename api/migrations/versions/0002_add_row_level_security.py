@@ -33,11 +33,12 @@ def upgrade() -> None:
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
         op.execute(f"CREATE POLICY tenant_isolation ON {table} {rule}")
 
-    # Only what is needed so far. Signup will need more.
+    # Read-only until a feature needs to write. Take care with memberships: its policy checks the
+    # organization but not the person, so adding any user id makes that person visible.
     op.execute(
-        "GRANT SELECT ON organizations, users, roles, permissions, role_permissions TO app_user"
+        "GRANT SELECT ON organizations, users, memberships, roles, permissions, role_permissions "
+        "TO app_user"
     )
-    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON memberships TO app_user")
 
 
 def downgrade() -> None:

@@ -12,8 +12,17 @@ from app.core.dependencies import EngineDep
 
 
 async def get_tenant_session(engine: EngineDep, auth: AuthDep) -> AsyncIterator[AsyncSession]:
-    """Run the whole request in one transaction: commit on success, roll back on an error."""
-    async with AsyncSession(engine, expire_on_commit=False) as session, session.begin():
+    """Run the handler in one transaction.
+
+    It rolls back only when the handler raises. Returning an error response still commits.
+    The session ends with the handler, so streamed responses and background tasks cannot use it.
+    """
+    # close_resets_only=False makes later use an error. By default the session would reopen without
+    # a tenant and quietly find no rows.
+    async with (
+        AsyncSession(engine, expire_on_commit=False, close_resets_only=False) as session,
+        session.begin(),
+    ):
         # Same as SET LOCAL, which cannot take a bound parameter. The final `true` makes the value
         # end with the transaction, so the next request on this connection cannot inherit it.
         await session.execute(

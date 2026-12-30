@@ -33,8 +33,11 @@ def test_asking_for_another_tenant_by_name_finds_nothing(tenants: Tenants) -> No
 
     assert run_as_app(tenants.app_url, tenants.org_a, organization) == []
     assert run_as_app(tenants.app_url, tenants.org_a, user) == []
+    assert run_as_app(tenants.app_url, tenants.org_b, organization) == ["acme-b"]
+    assert run_as_app(tenants.app_url, tenants.org_b, user) == ["Hana"]
 
 
+@pytest.mark.usefixtures("membership_writes")
 @pytest.mark.parametrize(
     "statement", ["DELETE FROM memberships", "UPDATE memberships SET role = 'admin'"]
 )

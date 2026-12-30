@@ -70,3 +70,9 @@ def tenants(migrated_database: str, app_url: str, monkeypatch: pytest.MonkeyPatc
     asyncio.run(seed.main())
     org_a, org_b = run_sql(migrated_database, "SELECT id FROM organizations ORDER BY slug")
     return Tenants(migrated_database, app_url, UUID(str(org_a)), UUID(str(org_b)))
+
+
+@pytest.fixture
+def membership_writes(migrated_database: str) -> None:
+    """Let app_user write memberships, to test the policies without help from missing grants."""
+    run_sql(migrated_database, "GRANT INSERT, UPDATE, DELETE ON memberships TO app_user")

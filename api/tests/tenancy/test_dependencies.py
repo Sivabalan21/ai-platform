@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import select, text
+from sqlalchemy.exc import InvalidRequestError
 
 from app.auth.context import AuthContext, get_auth_context
 from app.core.config import Settings
@@ -43,6 +44,10 @@ async def app(app_url: str, two_orgs: None, settings: Settings) -> AsyncIterator
         for member in await session.scalars(select(Membership)):
             member.role = "unknown"
         await session.flush()
+
+    @app.get("/keep-session")
+    async def keep_session(session: TenantSession) -> None:
+        app.state.kept_session = session
 
     async with app.router.lifespan_context(app):
         yield app
@@ -83,6 +88,7 @@ async def test_tenant_does_not_carry_over_on_a_reused_connection(
     assert second["slugs"] == ["b"]
 
 
+@pytest.mark.usefixtures("membership_writes")
 @pytest.mark.parametrize(("fail", "status", "members_left"), [(False, 200, 0), (True, 409, 1)])
 async def test_commits_on_success_and_rolls_back_on_error(
     app: FastAPI, client: AsyncClient, fail: bool, status: int, members_left: int
@@ -109,10 +115,18 @@ def role_checked_at_commit(migrated_database: str) -> None:
     )
 
 
-@pytest.mark.usefixtures("role_checked_at_commit")
+@pytest.mark.usefixtures("membership_writes", "role_checked_at_commit")
 async def test_failed_commit_is_not_reported_as_success(app: FastAPI, client: AsyncClient) -> None:
     log_in(app, ORG_A)
 
     response = await client.patch("/members")
 
     assert response.status_code == 500
+
+
+async def test_session_cannot_be_used_after_the_request(app: FastAPI, client: AsyncClient) -> None:
+    log_in(app, ORG_A)
+    assert (await client.get("/keep-session")).status_code == 200
+
+    with pytest.raises(InvalidRequestError, match="closed"):
+        await app.state.kept_session.scalars(select(Organization.slug))

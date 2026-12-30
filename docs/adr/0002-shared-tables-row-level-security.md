@@ -41,12 +41,16 @@ no longer leaks data. The rules that make it safe:
 ## Consequences
 - Easier: adding tenants, running migrations, and searching documents in the same database under the same policies.
 - Harder: every new tenant table needs a policy, grants and isolation tests. Background jobs must set the tenant
-  themselves, because they have no request to take it from.
+  themselves, because they have no request to take it from. The migration login must be a superuser or have
+  `BYPASSRLS`; otherwise forced RLS hides rows from data migrations, and an update can change nothing without an error.
 - Not covered by RLS: caches, logs, traces, queues and object storage. Each needs its own tenant scoping and tests.
   Unique constraints also check all rows, so an error such as "email already exists" can reveal another tenant's data.
-- Watch: the `memberships` policy checks the organization, not the user, so code that adds members must verify that the
-  person was invited. Also watch query time as tables grow, and vector search: Postgres may apply the tenant filter
-  after the approximate index search, which can return too few results for small tenants.
+- Not a defense against SQL injection: anyone who can run their own SQL as `app_user` can change `app.current_org`.
+  Queries must use bound parameters, and generated SQL must never run as `app_user`.
+- Watch: the `memberships` policy checks the organization, not the user, so code that adds or edits members must verify
+  that the person was invited. `app_user` can only read the table until that code exists.
+- Watch: query time as tables grow, and vector search. Postgres may apply the tenant filter after the approximate index
+  search, which can return too few results for small tenants.
 - Revisit for a customer that is very large, or whose contract or regulator requires separate storage, encryption keys
   or restores. The first step would be moving that one customer to its own database, not changing the model for
   everyone.
