@@ -7,6 +7,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+ORG_A = UUID("aaaaaaaa-0000-0000-0000-000000000000")
+ORG_B = UUID("bbbbbbbb-0000-0000-0000-000000000000")
+
 
 def run_sql(url: str, *statements: str) -> list[str]:
     """Run each statement as admin and return the first column of the last one."""

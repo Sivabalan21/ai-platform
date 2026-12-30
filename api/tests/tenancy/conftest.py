@@ -9,7 +9,7 @@ from alembic.config import Config
 from sqlalchemy.engine import make_url
 
 from app.core.config import Settings
-from tests.tenancy.helpers import run_sql
+from tests.tenancy.helpers import ORG_A, ORG_B, run_sql
 
 LOCAL_ADMIN_LOGIN = "postgres:postgres"  # local-only placeholder from .env.example
 
@@ -48,3 +48,14 @@ def app_url(migrated_database: str, settings: Settings) -> str:
     name = make_url(migrated_database).database
     url = make_url(settings.database_url.get_secret_value()).set(database=name)
     return url.render_as_string(hide_password=False)
+
+
+@pytest.fixture
+def two_orgs(migrated_database: str) -> None:
+    run_sql(
+        migrated_database,
+        f"INSERT INTO organizations (id, slug, name) "  # noqa: S608
+        f"VALUES ('{ORG_A}', 'a', 'A'), ('{ORG_B}', 'b', 'B')",
+        "INSERT INTO users (email, name) VALUES ('asha@x.test', 'Asha')",
+        f"INSERT INTO memberships SELECT id, '{ORG_A}', 'admin' FROM users",  # noqa: S608
+    )

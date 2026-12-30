@@ -1,28 +1,12 @@
 """Checks the grants and policies as app_user, the role the API uses (needs `make up`)."""
 
-from uuid import UUID
-
 import pytest
 from sqlalchemy.exc import ProgrammingError
 
-from tests.tenancy.helpers import run_as_app, run_sql
-
-ORG_A = UUID("aaaaaaaa-0000-0000-0000-000000000000")
-ORG_B = UUID("bbbbbbbb-0000-0000-0000-000000000000")
+from tests.tenancy.helpers import ORG_A, ORG_B, run_as_app, run_sql
 
 # Tables with no tenant data. Any other table must have row-level security.
 SHARED_TABLES = {"alembic_version", "roles", "permissions", "role_permissions"}
-
-
-@pytest.fixture
-def two_orgs(migrated_database: str) -> None:
-    run_sql(
-        migrated_database,
-        f"INSERT INTO organizations (id, slug, name) "  # noqa: S608
-        f"VALUES ('{ORG_A}', 'a', 'A'), ('{ORG_B}', 'b', 'B')",
-        "INSERT INTO users (email, name) VALUES ('asha@x.test', 'Asha')",
-        f"INSERT INTO memberships SELECT id, '{ORG_A}', 'admin' FROM users",  # noqa: S608
-    )
 
 
 def test_every_tenant_table_has_forced_row_level_security(migrated_database: str) -> None:
