@@ -55,10 +55,11 @@ class Settings(BaseSettings):
 
 
 class AdminSettings(BaseSettings):
-    """The admin database login, for migrations only. The running API never loads this."""
+    """The admin database login, for migrations and sample data. The running API never loads it."""
 
     model_config = MODEL_CONFIG
 
+    app_env: str = "local"
     database_admin_url: SecretStr
 
     @field_validator("database_admin_url")

@@ -27,9 +27,9 @@ typecheck: ## Check types
 migrate: ## Apply database migrations (needs `make up`)
 	$(UV_RUN) alembic upgrade head
 
-# These fail on purpose until the feature behind them exists.
-seed: ## Load sample data (not available yet)
-	@echo "make seed: there is no sample data yet" >&2; exit 1
+seed: ## Load sample data (needs `make migrate`)
+	$(UV_RUN) python -m app.tenancy.seed
 
+# Fails on purpose until the feature behind it exists.
 eval: ## Run an evaluation, e.g. make eval SUITE=rag (not available yet)
 	@echo "make eval: there are no evaluation suites yet" >&2; exit 1
