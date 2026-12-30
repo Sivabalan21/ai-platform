@@ -58,6 +58,7 @@ no longer leaks data. The rules that make it safe:
 ## Evidence
 - `api/tests/tenancy/test_isolation.py`: queries without a tenant filter return only the current tenant's rows.
 - `api/tests/tenancy/test_dependencies.py`: the tenant does not carry over on a reused connection.
-- `api/tests/tenancy/test_row_level_security.py`: every tenant table has forced RLS, and no tenant means no rows.
+- `api/tests/tenancy/test_row_level_security.py`: every tenant table has forced RLS, no tenant means no rows,
+  `app_user` has no write grants, and rows cannot be added to or moved into another organization.
 
 Performance has not been measured yet.

@@ -13,7 +13,12 @@ def test_every_tenant_table_has_forced_row_level_security(migrated_database: str
     unprotected = run_sql(
         migrated_database,
         "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
-        "AND relkind IN ('r', 'p') AND NOT (relrowsecurity AND relforcerowsecurity)",
+        "AND CASE WHEN relkind IN ('r', 'p') THEN NOT (relrowsecurity AND relforcerowsecurity) "
+        # A view skips the policies unless it runs with the rights of the role that queries it.
+        "WHEN relkind = 'v' "
+        "THEN NOT 'security_invoker=true' = ANY(COALESCE(reloptions, '{}')) "
+        # Materialized views and foreign tables cannot have policies at all.
+        "ELSE relkind IN ('m', 'f') END",
     )
 
     assert set(unprotected) == SHARED_TABLES
@@ -42,7 +47,7 @@ def test_app_user_has_no_write_grants(migrated_database: str) -> None:
         migrated_database,
         "SELECT relname || ' ' || privilege FROM pg_class, "
         "unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS privilege "
-        "WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') "
+        "WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm', 'f') "
         "AND (has_table_privilege('app_user', oid, privilege) OR (privilege IN "
         "('INSERT', 'UPDATE') AND has_any_column_privilege('app_user', oid, privilege)))",
     )
