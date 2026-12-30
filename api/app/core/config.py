@@ -1,5 +1,6 @@
 """Application settings, read from environment variables or the .env file in the repo root."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -9,16 +10,32 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import create_async_engine
 
 ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+MODEL_CONFIG = SettingsConfigDict(
+    env_file=ENV_FILE,
+    extra="ignore",  # .env also holds settings for features that do not exist yet
+    hide_input_in_errors=True,  # never print secret values in validation errors
+)
+
+
+def check_url(value: SecretStr, build: Callable[[str], object]) -> SecretStr:
+    """Fail here, because later URL errors quote part of the password in the startup log.
+
+    Build the real client, which does not connect, because a separate parser can accept a
+    URL that the client later rejects.
+    """
+    try:
+        build(value.get_secret_value())
+    except Exception:
+        raise ValueError(
+            "not a valid URL; check the scheme and options, percent-encode special characters"
+        ) from None
+    return value
 
 
 class Settings(BaseSettings):
     """Required fields have no default, so a missing one stops the app at startup."""
 
-    model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
-        extra="ignore",  # .env also holds settings for features that do not exist yet
-        hide_input_in_errors=True,  # never print secret values in validation errors
-    )
+    model_config = MODEL_CONFIG
 
     app_env: str = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -33,16 +50,19 @@ class Settings(BaseSettings):
     @field_validator("database_url", "redis_url")
     @classmethod
     def url_must_be_usable(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
-        """Fail here, because later URL errors quote part of the password in the startup log.
-
-        Build the real client, which does not connect, because a separate parser can accept a
-        URL that the client later rejects.
-        """
         build = create_async_engine if info.field_name == "database_url" else Redis.from_url
-        try:
-            build(value.get_secret_value())
-        except Exception:
-            raise ValueError(
-                "not a valid URL; check the scheme and options, percent-encode special characters"
-            ) from None
-        return value
+        return check_url(value, build)
+
+
+class AdminSettings(BaseSettings):
+    """The admin database login, for migrations and sample data. The running API never loads it."""
+
+    model_config = MODEL_CONFIG
+
+    app_env: str = "local"
+    database_admin_url: SecretStr
+
+    @field_validator("database_admin_url")
+    @classmethod
+    def url_must_be_usable(cls, value: SecretStr) -> SecretStr:
+        return check_url(value, create_async_engine)

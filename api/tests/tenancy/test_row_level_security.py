@@ -1,0 +1,71 @@
+"""Checks the grants and policies as app_user, the role the API uses (needs `make up`)."""
+
+import pytest
+from sqlalchemy.exc import ProgrammingError
+
+from tests.tenancy.helpers import ORG_A, ORG_B, run_as_app, run_sql
+
+# Tables with no tenant data. Any other table must have row-level security.
+SHARED_TABLES = {"alembic_version", "roles", "permissions", "role_permissions"}
+
+
+def test_every_tenant_table_has_forced_row_level_security(migrated_database: str) -> None:
+    unprotected = run_sql(
+        migrated_database,
+        "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+        "AND CASE WHEN relkind IN ('r', 'p') THEN NOT (relrowsecurity AND relforcerowsecurity) "
+        # A view skips the policies unless it runs with the rights of the role that queries it.
+        "WHEN relkind = 'v' "
+        "THEN NOT 'security_invoker=true' = ANY(COALESCE(reloptions, '{}')) "
+        # Materialized views and foreign tables cannot have policies at all.
+        "ELSE relkind IN ('m', 'f') END",
+    )
+
+    assert set(unprotected) == SHARED_TABLES
+
+
+@pytest.mark.usefixtures("two_orgs")
+@pytest.mark.parametrize("table", ["organizations", "users", "memberships"])
+def test_no_tenant_means_no_rows(app_url: str, table: str) -> None:
+    count = f"SELECT count(*) FROM {table}"  # noqa: S608
+
+    assert run_as_app(app_url, None, count) == [0]
+    assert run_as_app(app_url, ORG_A, count) == [1]  # the rows do exist
+
+
+@pytest.mark.usefixtures("two_orgs", "membership_writes")
+def test_cannot_move_a_member_to_another_org(app_url: str) -> None:
+    move = f"UPDATE memberships SET org_id = '{ORG_B}'"  # noqa: S608
+
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        run_as_app(app_url, ORG_A, move)
+
+
+def test_app_user_has_no_write_grants(migrated_database: str) -> None:
+    """When a feature needs to write, list its grant here, so that every new one is a choice."""
+    writable = run_sql(
+        migrated_database,
+        "SELECT relname || ' ' || privilege FROM pg_class, "
+        "unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS privilege "
+        "WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm', 'f') "
+        "AND (has_table_privilege('app_user', oid, privilege) OR (privilege IN "
+        "('INSERT', 'UPDATE') AND has_any_column_privilege('app_user', oid, privilege)))",
+    )
+
+    assert writable == []
+
+
+@pytest.mark.usefixtures("two_orgs", "membership_writes")
+def test_cannot_add_a_member_to_another_org(app_url: str) -> None:
+    insert = f"INSERT INTO memberships SELECT id, '{ORG_B}', 'viewer' FROM users"  # noqa: S608
+
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        run_as_app(app_url, ORG_A, insert)
+
+
+@pytest.mark.parametrize("table", ["roles", "permissions"])
+def test_shared_tables_are_read_only(app_url: str, table: str) -> None:
+    run_as_app(app_url, None, f"SELECT * FROM {table}")  # noqa: S608
+
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        run_as_app(app_url, None, f"INSERT INTO {table} VALUES ('owner')")  # noqa: S608

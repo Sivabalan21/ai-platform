@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings
+from app.core.config import AdminSettings, Settings
 
 
 def test_missing_setting_fails_without_printing_other_values(
@@ -37,6 +37,19 @@ def test_malformed_url_fails_without_printing_the_password(
         Settings.model_validate(values)
 
     assert "fragment" not in str(error.value)
+
+
+def test_malformed_admin_url_fails_without_printing_the_password() -> None:
+    with pytest.raises(ValidationError, match="not a valid URL") as error:
+        AdminSettings.model_validate(
+            {"database_admin_url": "postgresql+asyncpg://u:pw@localhost:fragment/x"}
+        )
+
+    assert "fragment" not in str(error.value)
+
+
+def test_api_settings_never_hold_the_admin_login() -> None:
+    assert "database_admin_url" not in Settings.model_fields
 
 
 def test_log_level_accepts_lowercase(settings: Settings) -> None:
