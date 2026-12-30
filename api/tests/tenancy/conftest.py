@@ -1,7 +1,8 @@
+import asyncio
 import os
 from collections.abc import Iterator
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -9,7 +10,8 @@ from alembic.config import Config
 from sqlalchemy.engine import make_url
 
 from app.core.config import Settings
-from tests.tenancy.helpers import ORG_A, ORG_B, run_sql
+from app.tenancy import seed
+from tests.tenancy.helpers import ORG_A, ORG_B, Tenants, run_sql
 
 LOCAL_ADMIN_LOGIN = "postgres:postgres"  # local-only placeholder from .env.example
 
@@ -59,3 +61,12 @@ def two_orgs(migrated_database: str) -> None:
         "INSERT INTO users (email, name) VALUES ('asha@x.test', 'Asha')",
         f"INSERT INTO memberships SELECT id, '{ORG_A}', 'admin' FROM users",  # noqa: S608
     )
+
+
+@pytest.fixture
+def tenants(migrated_database: str, app_url: str, monkeypatch: pytest.MonkeyPatch) -> Tenants:
+    """acme-a (8 members) and acme-b (7 members) from the sample data. Dana belongs to both."""
+    monkeypatch.setenv("APP_ENV", "local")
+    asyncio.run(seed.main())
+    org_a, org_b = run_sql(migrated_database, "SELECT id FROM organizations ORDER BY slug")
+    return Tenants(migrated_database, app_url, UUID(str(org_a)), UUID(str(org_b)))

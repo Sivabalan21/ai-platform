@@ -1,6 +1,7 @@
 """Runs SQL from tests, either as admin or the way the API does."""
 
 import asyncio
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import text
@@ -9,6 +10,16 @@ from sqlalchemy.pool import NullPool
 
 ORG_A = UUID("aaaaaaaa-0000-0000-0000-000000000000")
 ORG_B = UUID("bbbbbbbb-0000-0000-0000-000000000000")
+
+
+@dataclass(frozen=True)
+class Tenants:
+    """The two sample companies in a temporary database."""
+
+    admin_url: str
+    app_url: str
+    org_a: UUID
+    org_b: UUID
 
 
 def run_sql(url: str, *statements: str) -> list[str]:
