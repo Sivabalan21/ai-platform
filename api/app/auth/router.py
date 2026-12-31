@@ -3,11 +3,26 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
-from pydantic import AfterValidator, BaseModel, EmailStr, Field, SecretStr, StringConstraints
+from fastapi import APIRouter, HTTPException, Response, status
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    StringConstraints,
+)
 
+from app.auth.login import (
+    ChooseOrganizationError,
+    InvalidLoginError,
+    NotAMemberError,
+    log_in,
+)
 from app.auth.signup import EmailTakenError, sign_up
-from app.core.dependencies import EngineDep
+from app.auth.tokens import ACCESS_TOKEN_LIFETIME
+from app.core.dependencies import EngineDep, SettingsDep
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -23,7 +38,13 @@ Email = Annotated[EmailStr, AfterValidator(str.lower)]
 NewPassword = Annotated[SecretStr, Field(min_length=12, max_length=128)]
 
 
-class SignupRequest(BaseModel):
+class RequestBody(BaseModel):
+    """Refuses unknown fields, so a misspelled one is an error instead of being ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class SignupRequest(RequestBody):
     organization_name: Name
     name: Name
     email: Email
@@ -55,4 +76,66 @@ async def signup(body: SignupRequest, engine: EngineDep) -> SignupResponse:
         user_id=created.user_id,
         organization_id=created.org_id,
         organization_slug=created.slug,
+    )
+
+
+class LoginRequest(RequestBody):
+    """Looser than signup on purpose: a wrong format is just a login that fails."""
+
+    email: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, to_lower=True, max_length=320, pattern=r"^[^\x00-\x1f\x7f]+$"
+        ),
+    ]
+    password: Annotated[SecretStr, Field(max_length=128)]
+    organization_id: UUID | None = None  # needed only by people in several organizations
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"  # noqa: S105  (the name of the scheme, not a secret)
+    expires_in: int
+    organization_id: UUID
+
+
+@router.post("/login")
+async def login(
+    body: LoginRequest, engine: EngineDep, settings: SettingsDep, response: Response
+) -> TokenResponse:
+    """Log in to one organization.
+
+    A person in several gets 409 with the list, and sends the request again with organization_id.
+    """
+    try:
+        tokens = await log_in(
+            engine,
+            settings.secret_key,
+            email=body.email,
+            password=body.password,
+            org_id=body.organization_id,
+        )
+    except InvalidLoginError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password") from None
+    except NotAMemberError:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Not a member of this organization"
+        ) from None
+    except ChooseOrganizationError as choice:
+        organizations = [
+            {"id": str(organization.id), "name": organization.name}
+            for organization in choice.organizations
+        ]
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"message": "Choose an organization", "organizations": organizations},
+        ) from None
+
+    response.headers["Cache-Control"] = "no-store"  # browsers and proxies must not keep tokens
+    return TokenResponse(
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        expires_in=int(ACCESS_TOKEN_LIFETIME.total_seconds()),
+        organization_id=tokens.org_id,
     )

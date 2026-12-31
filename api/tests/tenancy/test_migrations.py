@@ -15,6 +15,8 @@ TABLES = {
     "permissions",
     "role_permissions",
     "user_credentials",
+    "refresh_token_families",
+    "refresh_tokens",
 }
 
 

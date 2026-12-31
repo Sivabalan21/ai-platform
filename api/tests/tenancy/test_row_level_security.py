@@ -41,7 +41,7 @@ def test_cannot_move_a_member_to_another_org(app_url: str) -> None:
         run_as_app(app_url, ORG_A, move)
 
 
-def test_app_user_has_no_write_grants(migrated_database: str) -> None:
+def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> None:
     """When a feature needs to write, list its grant here, so that every new one is a choice."""
     writable = run_sql(
         migrated_database,
@@ -52,7 +52,7 @@ def test_app_user_has_no_write_grants(migrated_database: str) -> None:
         "('INSERT', 'UPDATE') AND has_any_column_privilege('app_user', oid, privilege)))",
     )
 
-    assert writable == []
+    assert set(writable) == {"refresh_token_families INSERT", "refresh_tokens INSERT"}
 
 
 @pytest.mark.usefixtures("two_orgs", "membership_writes")

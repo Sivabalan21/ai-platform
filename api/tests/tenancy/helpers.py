@@ -49,3 +49,8 @@ def run_as_app(url: str, org_id: UUID | None, statement: str) -> list[str]:
             return list(result.scalars()) if result.returns_rows else []
 
     return asyncio.run(run())
+
+
+async def query(url: str, *statements: str) -> list[str]:
+    """run_sql starts its own event loop, so an async test must call it from a thread."""
+    return await asyncio.to_thread(run_sql, url, *statements)

@@ -26,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
 
     app = FastAPI(title="Enterprise AI Platform", lifespan=lifespan)
+    app.state.settings = config
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health_router)
     app.include_router(auth_router)

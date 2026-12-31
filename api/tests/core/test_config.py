@@ -60,3 +60,12 @@ def test_log_level_accepts_lowercase(settings: Settings) -> None:
 
 def test_urls_are_hidden_when_settings_are_printed(settings: Settings) -> None:
     assert settings.database_url.get_secret_value() not in repr(settings)
+
+
+def test_short_secret_key_fails_without_printing_it(settings: Settings) -> None:
+    values = settings.model_dump() | {"secret_key": "short-fragment"}
+
+    with pytest.raises(ValidationError, match="secret_key") as error:
+        Settings.model_validate(values)
+
+    assert "fragment" not in str(error.value)

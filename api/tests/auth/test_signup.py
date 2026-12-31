@@ -10,7 +10,7 @@ from pydantic import SecretStr
 from sqlalchemy.exc import DBAPIError
 
 from app.auth.signup import make_slug, sign_up
-from tests.tenancy.helpers import run_sql
+from tests.tenancy.helpers import query
 
 SIGNUP = {
     "organization_name": "Acme A",
@@ -19,11 +19,6 @@ SIGNUP = {
     "password": "a long test phrase",  # pragma: allowlist secret
 }
 TABLES = ("users", "user_credentials", "organizations", "memberships")
-
-
-async def query(url: str, *statements: str) -> list[str]:
-    """run_sql starts its own event loop, so an async test must call it from a thread."""
-    return await asyncio.to_thread(run_sql, url, *statements)
 
 
 async def row_counts(url: str) -> list[str]:

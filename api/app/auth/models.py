@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, func
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, Index, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -22,3 +22,45 @@ class UserCredential(Base):
     )
     password_hash: Mapped[str]
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RefreshTokenFamily(Base):
+    """One login. Every refresh token that descends from it points here."""
+
+    __tablename__ = "refresh_token_families"
+    __table_args__ = (
+        UniqueConstraint("id", "org_id"),
+        ForeignKeyConstraint(
+            ["user_id", "org_id"],
+            ["memberships.user_id", "memberships.org_id"],
+            ondelete="CASCADE",
+        ),
+        Index(None, "user_id", "org_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    org_id: Mapped[UUID]
+    user_id: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RefreshToken(Base):
+    """Only the hash is stored, so a copy of this table cannot be used to log in."""
+
+    __tablename__ = "refresh_tokens"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["family_id", "org_id"],
+            ["refresh_token_families.id", "refresh_token_families.org_id"],
+            ondelete="CASCADE",
+        ),
+        Index(None, "family_id", "org_id"),
+    )
+
+    token_hash: Mapped[str] = mapped_column(primary_key=True)
+    org_id: Mapped[UUID]
+    family_id: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

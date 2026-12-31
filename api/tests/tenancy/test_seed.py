@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from app.core.config import AdminSettings
 from app.tenancy import seed
 from tests.tenancy.helpers import run_sql
 
@@ -38,6 +39,18 @@ def test_refuses_to_run_outside_local_development(
     migrated_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("APP_ENV", "production")
+
+    with pytest.raises(SystemExit, match="only for local"):
+        asyncio.run(seed.main())
+
+    assert run_sql(migrated_database, "SELECT count(*) FROM organizations") == [0]
+
+
+def test_refuses_to_run_when_the_environment_is_not_stated(
+    migrated_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setitem(AdminSettings.model_config, "env_file", None)
 
     with pytest.raises(SystemExit, match="only for local"):
         asyncio.run(seed.main())
