@@ -15,18 +15,14 @@ from app.auth.fields import MIN_PASSWORD_LENGTH
 from app.auth.login import FIND_LOGIN
 from app.auth.models import Invite
 from app.auth.passwords import hash_password, verify_password
-from app.auth.roles import permissions_of_role, refuse_stronger
+from app.auth.roles import find_role_to_give
 from app.auth.tokens import hash_token
-from app.tenancy.models import Role, User
+from app.tenancy.models import User
 
 INVITE_LIFETIME = timedelta(days=7)
 
 FIND_INVITE_EMAIL = text("SELECT find_invite_email(:token_hash)")
 ACCEPT_INVITE = text("SELECT accept_invite(:token_hash, :user_id, :user_name, :password_hash)")
-
-
-class UnknownRoleError(Exception):
-    """The organization has no role with this name."""
 
 
 class AlreadyMemberError(Exception):
@@ -50,17 +46,6 @@ class NewInvite:
     id: UUID
     expires_at: datetime
     token: str
-
-
-async def find_role_to_give(session: AsyncSession, giver_id: UUID, role_name: str) -> UUID:
-    """Return the role's id. Nobody may give a role that can do more than their own."""
-    role_ids = (await session.scalars(select(Role.id).where(Role.name == role_name))).all()
-    if len(role_ids) != 1:
-        raise UnknownRoleError
-    [role_id] = role_ids
-
-    await refuse_stronger(session, giver_id, await permissions_of_role(session, role_id))
-    return role_id
 
 
 async def refuse_member(session: AsyncSession, email: str) -> None:

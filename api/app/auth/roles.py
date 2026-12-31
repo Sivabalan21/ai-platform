@@ -26,6 +26,10 @@ class RoleTooPowerfulError(Exception):
     """The role can do something that the caller cannot."""
 
 
+class UnknownRoleError(Exception):
+    """The organization has no role with this name."""
+
+
 class RoleNameTakenError(Exception):
     """Another role of this organization, or a built-in one, has this name."""
 
@@ -65,6 +69,17 @@ async def refuse_stronger(
     """Raise RoleTooPowerfulError unless the member has all of these permissions."""
     if not set(permissions) <= await permissions_of_member(session, user_id):
         raise RoleTooPowerfulError
+
+
+async def find_role_to_give(session: AsyncSession, giver_id: UUID, role_name: str) -> UUID:
+    """Return the role's id. Nobody may give a role that can do more than their own."""
+    role_ids = (await session.scalars(select(Role.id).where(Role.name == role_name))).all()
+    if len(role_ids) != 1:
+        raise UnknownRoleError
+    [role_id] = role_ids
+
+    await refuse_stronger(session, giver_id, await permissions_of_role(session, role_id))
+    return role_id
 
 
 async def list_roles(session: AsyncSession) -> list[RoleDetails]:

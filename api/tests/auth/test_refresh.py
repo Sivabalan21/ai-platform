@@ -12,7 +12,7 @@ from app.auth.refresh import rotate
 from app.auth.tokens import hash_token
 from app.core.config import Settings
 from app.tenancy.seed import PASSWORD
-from tests.tenancy.helpers import Tenants, query, wait_until_blocked
+from tests.tenancy.helpers import ALLOW_NO_ADMIN, Tenants, query, wait_until_blocked
 
 
 async def log_in(client: AsyncClient) -> str:
@@ -137,6 +137,6 @@ async def test_unknown_tokens_are_refused_without_an_error(
 
 async def test_removed_member_cannot_refresh(tenants: Tenants, client: AsyncClient) -> None:
     token = await log_in(client)
-    await query(tenants.admin_url, "DELETE FROM memberships")
+    await query(tenants.admin_url, ALLOW_NO_ADMIN, "DELETE FROM memberships")
 
     assert (await refresh(client, token)).status_code == 401

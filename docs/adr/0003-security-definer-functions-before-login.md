@@ -28,7 +28,8 @@ needs. It has a fixed `search_path`, so a caller cannot substitute their own tab
 Password hashes are in their own table, `user_credentials`, which `app_user` cannot read or write directly.
 
 ## Consequences
-- Easier: normal requests keep strict policies, and `app_user` still cannot write to `users` or `memberships`.
+- Easier: normal requests keep strict policies. `app_user` still cannot write to `users` or add a membership. It can
+  change a member's role or remove a member, but only within the current organization.
 - Harder: changing one of these functions needs a migration, and its SQL needs the same review as a policy.
 - Watch: the functions belong to the migration login, which has more rights than they need. They must never build SQL
   from their arguments. A separate owner with only the needed table rights would limit the damage of a mistake.

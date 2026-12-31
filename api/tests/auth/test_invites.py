@@ -14,6 +14,7 @@ from app.auth.invites import ACCEPT_INVITE
 from app.auth.tokens import hash_token
 from tests.auth.conftest import LogInAs
 from tests.tenancy.helpers import (
+    ALLOW_NO_ADMIN,
     ORG_A,
     ORG_B,
     Tenants,
@@ -236,7 +237,7 @@ async def test_invite_that_is_no_longer_valid(
 ) -> None:
     await log_in_as("admin")
     token = await invite_token(client, caplog)
-    await query(tenants.admin_url, change)
+    await query(tenants.admin_url, ALLOW_NO_ADMIN, change)
 
     assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 400
 
@@ -272,6 +273,7 @@ async def test_nobody_can_give_a_role_stronger_than_their_own(
     await log_in_as("viewer")
     await query(
         tenants.admin_url,
+        ALLOW_NO_ADMIN,
         f"INSERT INTO roles (org_id, name) VALUES ('{tenants.org_a}', 'Coordinator')",  # noqa: S608
         "INSERT INTO role_permissions SELECT r.id, p.name FROM roles r, permissions p "
         "WHERE r.name = 'Coordinator' "
