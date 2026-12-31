@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -32,32 +33,56 @@ def settings() -> Settings:
     )
 
 
-@pytest.fixture
-def empty_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """A new database, so these tests never touch your development data."""
-    admin_url = os.environ.get(
+def admin_url() -> str:
+    return os.environ.get(
         "DATABASE_ADMIN_URL", f"postgresql+asyncpg://{LOCAL_ADMIN_LOGIN}@localhost:5433/platform"
     )
+
+
+@contextmanager
+def temporary_database(copy_of: str = "template1") -> Iterator[str]:
+    """Create a database, yield its admin URL, and drop it at the end."""
+    server = admin_url()
     name = f"test_{uuid4().hex}"
-    run_sql(admin_url, f"CREATE DATABASE {name}")
-    url = make_url(admin_url).set(database=name).render_as_string(hide_password=False)
-    monkeypatch.setenv("DATABASE_ADMIN_URL", url)  # migrations/env.py reads this
+    run_sql(server, f"CREATE DATABASE {name} TEMPLATE {copy_of}")
     try:
-        yield url
+        yield make_url(server).set(database=name).render_as_string(hide_password=False)
     finally:
-        run_sql(admin_url, f"DROP DATABASE {name} WITH (FORCE)")
+        run_sql(server, f"DROP DATABASE {name} WITH (FORCE)")
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def alembic_config() -> Config:
     return Config(toml_file=Path(__file__).parents[1] / "pyproject.toml")
 
 
+@pytest.fixture(scope="session")
+def migrated_template(alembic_config: Config) -> Iterator[str]:
+    """Name of a migrated database that is only copied. Copying is faster than migrating again.
+
+    No test may connect to it: Postgres cannot copy a database that is in use.
+    """
+    with temporary_database() as url:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("DATABASE_ADMIN_URL", url)  # migrations/env.py reads this
+            command.upgrade(alembic_config, "head")
+        yield str(make_url(url).database)
+
+
 @pytest.fixture
-def migrated_database(empty_database: str, alembic_config: Config) -> str:
+def empty_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A new database, so these tests never touch your development data."""
+    with temporary_database() as url:
+        monkeypatch.setenv("DATABASE_ADMIN_URL", url)
+        yield url
+
+
+@pytest.fixture
+def migrated_database(migrated_template: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """Admin URL of a temporary database with every migration applied."""
-    command.upgrade(alembic_config, "head")
-    return empty_database
+    with temporary_database(copy_of=migrated_template) as url:
+        monkeypatch.setenv("DATABASE_ADMIN_URL", url)
+        yield url
 
 
 @pytest.fixture

@@ -14,6 +14,7 @@ from app.auth.invites import ACCEPT_INVITE
 from app.auth.tokens import hash_token
 from tests.auth.conftest import LogInAs
 from tests.tenancy.helpers import (
+    ALLOW_NO_ADMIN,
     ORG_A,
     ORG_B,
     Tenants,
@@ -206,6 +207,20 @@ async def test_inviting_again_replaces_the_link_and_the_role(
             id="inviter was demoted",
         ),
         pytest.param(
+            # An engineer has every permission of the invited role, but may not invite.
+            "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = 'engineer')",
+            id="inviter may no longer invite",
+        ),
+        pytest.param(
+            # Being an admin in another company must not count here.
+            "WITH demoted AS (UPDATE memberships SET role_id = "
+            "(SELECT id FROM roles WHERE name = 'engineer')) "
+            "INSERT INTO memberships (user_id, org_id, role_id) "
+            "SELECT u.id, o.id, r.id FROM users u, organizations o, roles r "
+            "WHERE u.email = 'asha@acme-a.test' AND o.slug = 'acme-b' AND r.name = 'admin'",
+            id="inviter is an admin only in another company",
+        ),
+        pytest.param(
             # Still allowed to invite, but no longer to give the engineer role.
             "DELETE FROM role_permissions p USING roles r "
             "WHERE r.id = p.role_id AND r.name = 'admin' AND p.permission = 'projects:write'",
@@ -222,7 +237,7 @@ async def test_invite_that_is_no_longer_valid(
 ) -> None:
     await log_in_as("admin")
     token = await invite_token(client, caplog)
-    await query(tenants.admin_url, change)
+    await query(tenants.admin_url, ALLOW_NO_ADMIN, change)
 
     assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 400
 
@@ -252,12 +267,13 @@ async def test_only_admins_can_invite(client: AsyncClient, log_in_as: LogInAs, r
     assert (await invite(client)).status_code == 403
 
 
-async def test_nobody_can_give_a_role_stronger_than_their_own(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
-) -> None:
+@pytest.fixture
+async def coordinator(tenants: Tenants, client: AsyncClient, log_in_as: LogInAs) -> str:
+    """Log in as somebody who may invite, but can do little else. Returns their auth header."""
     await log_in_as("viewer")
     await query(
         tenants.admin_url,
+        ALLOW_NO_ADMIN,
         f"INSERT INTO roles (org_id, name) VALUES ('{tenants.org_a}', 'Coordinator')",  # noqa: S608
         "INSERT INTO role_permissions SELECT r.id, p.name FROM roles r, permissions p "
         "WHERE r.name = 'Coordinator' "
@@ -265,7 +281,12 @@ async def test_nobody_can_give_a_role_stronger_than_their_own(
         "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = 'Coordinator') "  # noqa: S608
         f"WHERE org_id = '{tenants.org_a}'",
     )
+    return client.headers["Authorization"]
 
+
+async def test_nobody_can_give_a_role_stronger_than_their_own(
+    client: AsyncClient, coordinator: str
+) -> None:
     assert (await invite(client, role="admin")).status_code == 403
     assert (await invite(client, role="engineer")).status_code == 403
     assert (await invite(client, role="viewer")).status_code == 201
@@ -338,3 +359,106 @@ def test_invites_are_isolated_between_tenants(app_url: str) -> None:
 def test_app_user_cannot_reopen_or_redirect_an_invite(app_url: str, column: str) -> None:
     with pytest.raises(ProgrammingError, match="permission denied"):
         run_as_app(app_url, ORG_A, f"UPDATE invites SET {column}")  # noqa: S608
+
+
+async def test_lists_open_invites_of_this_company_only(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await query(
+        tenants.admin_url,
+        "INSERT INTO invites (org_id, email, role_id, token_hash, invited_by, expires_at) "  # noqa: S608
+        "SELECT m.org_id, 'other@example.com', m.role_id, 'x', m.user_id, now() "
+        f"FROM memberships m WHERE m.org_id = '{tenants.org_b}' LIMIT 1",
+    )
+    await log_in_as("admin")
+    await invite(client, "first@example.com", "viewer")
+    await invite(client, "second@example.com", "pm")
+    accepted = await invite_token(client, caplog)
+    await accept(client, accepted, name="Nina", password=NEW_PASSWORD)
+
+    response = await client.get("/invites")
+
+    assert [(i["email"], i["role"], i["invited_by"]) for i in response.json()] == [
+        ("second@example.com", "pm", "Asha"),
+        ("first@example.com", "viewer", "Asha"),
+    ]
+    assert "token" not in response.text
+    page = await client.get("/invites", params={"limit": 1, "offset": 1})
+    assert [i["email"] for i in page.json()] == ["first@example.com"]
+
+
+async def test_cancelled_invite_stops_working(
+    client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog)
+    [open_invite] = (await client.get("/invites")).json()
+    url = f"/invites/{open_invite['id']}"
+
+    assert (await client.delete(url)).status_code == 204
+
+    assert (await client.delete(url)).status_code == 404
+    assert (await client.get("/invites")).json() == []
+    assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 400
+    assert (await invite(client)).status_code == 201  # they can be invited again
+
+
+async def test_accepted_or_foreign_invites_cannot_be_cancelled(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog)
+    [open_invite] = (await client.get("/invites")).json()
+    await accept(client, token, name="Nina", password=NEW_PASSWORD)
+    [foreign] = await query(
+        tenants.admin_url,
+        "INSERT INTO invites (org_id, email, role_id, token_hash, invited_by, expires_at) "  # noqa: S608
+        "SELECT m.org_id, 'other@example.com', m.role_id, 'x', m.user_id, now() "
+        f"FROM memberships m WHERE m.org_id = '{tenants.org_b}' LIMIT 1 RETURNING id",
+    )
+
+    for invite_id in (open_invite["id"], foreign):
+        assert (await client.delete(f"/invites/{invite_id}")).status_code == 404
+    assert await query(tenants.admin_url, "SELECT count(*) FROM invites") == [2]
+
+
+async def test_nobody_can_cancel_or_replace_a_stronger_invite(
+    client: AsyncClient, coordinator: str, log_in_as: LogInAs, tenants: Tenants
+) -> None:
+    await query(
+        tenants.admin_url,
+        "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = 'admin') "
+        "WHERE user_id = (SELECT id FROM users WHERE name = 'Asha')",
+    )
+    await log_in_as("admin")
+    await invite(client, "boss@example.com", "admin")
+    await invite(client, "guest@example.com", "viewer")
+    ids = {item["email"]: item["id"] for item in (await client.get("/invites")).json()}
+    client.headers["Authorization"] = coordinator
+
+    assert (await client.delete(f"/invites/{ids['boss@example.com']}")).status_code == 403
+    assert (await invite(client, "boss@example.com", "viewer")).status_code == 403
+    assert (await invite(client, "guest@example.com", "viewer")).status_code == 201
+    assert (await client.delete(f"/invites/{ids['guest@example.com']}")).status_code == 204
+    left = {item["email"]: item["role"] for item in (await client.get("/invites")).json()}
+    assert left == {"boss@example.com": "admin"}
+
+
+async def test_cancelling_an_invite_that_is_being_accepted(
+    tenants: Tenants,
+    app: FastAPI,
+    client: AsyncClient,
+    log_in_as: LogInAs,
+    caplog: pytest.LogCaptureFixture,
+    outsider: str,
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog, outsider)
+    [open_invite] = (await client.get("/invites")).json()
+
+    async with app.state.engine.begin() as connection:
+        await start_accepting(connection, tenants.admin_url, token, outsider)
+        cancel = asyncio.create_task(client.delete(f"/invites/{open_invite['id']}"))
+        await wait_until_blocked(tenants.admin_url)
+
+    assert (await cancel).status_code == 404  # too late: the person is a member now

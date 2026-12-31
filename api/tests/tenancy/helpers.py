@@ -11,6 +11,9 @@ from sqlalchemy.pool import NullPool
 ORG_A = UUID("aaaaaaaa-0000-0000-0000-000000000000")
 ORG_B = UUID("bbbbbbbb-0000-0000-0000-000000000000")
 
+# For tests about something else that need to demote or remove every member.
+ALLOW_NO_ADMIN = "ALTER TABLE memberships DISABLE TRIGGER keep_an_admin"
+
 
 @dataclass(frozen=True)
 class Tenants:

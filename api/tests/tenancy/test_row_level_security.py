@@ -53,12 +53,20 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
     )
 
     assert set(writable) == {
+        "invites DELETE",
         "invites INSERT",
         "invites UPDATE",  # everything except accepted_at, email and org_id
+        "memberships DELETE",
+        "memberships UPDATE",  # role_id only
         "refresh_token_families INSERT",
         "refresh_token_families UPDATE",  # revoked_at only
         "refresh_tokens INSERT",
         "refresh_tokens UPDATE",  # used_at only
+        "role_permissions DELETE",
+        "role_permissions INSERT",
+        "roles DELETE",
+        "roles INSERT",
+        "roles UPDATE",  # name only
     }
 
 
@@ -73,9 +81,8 @@ def test_cannot_add_a_member_to_another_org(app_url: str) -> None:
         run_as_app(app_url, ORG_A, insert)
 
 
-@pytest.mark.parametrize("table", ["roles", "permissions"])
-def test_shared_tables_are_read_only(app_url: str, table: str) -> None:
-    run_as_app(app_url, None, f"SELECT * FROM {table}")  # noqa: S608
+def test_permission_list_is_read_only(app_url: str) -> None:
+    run_as_app(app_url, None, "SELECT * FROM permissions")
 
     with pytest.raises(ProgrammingError, match="permission denied"):
-        run_as_app(app_url, None, f"INSERT INTO {table} (name) VALUES ('owner')")  # noqa: S608
+        run_as_app(app_url, None, "INSERT INTO permissions (name) VALUES ('everything')")

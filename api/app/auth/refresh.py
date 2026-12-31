@@ -56,25 +56,30 @@ async def rotate(
 
     # FOR UPDATE makes a second request in the same family wait here until this one commits, and
     # then see its changes. Otherwise two requests could both find the token unused.
-    result = await connection.execute(
+    # Lock the family before touching the token. Removing a member deletes them in this order too,
+    # and two transactions that lock in opposite orders can block each other forever.
+    token_family = select(RefreshToken.family_id).where(RefreshToken.token_hash == token_hash)
+    family = await connection.execute(
         select(
-            RefreshToken.used_at,
             RefreshTokenFamily.id.label("family_id"),
             RefreshTokenFamily.user_id,
             RefreshTokenFamily.revoked_at,
             RefreshTokenFamily.expires_at,
         )
-        .join(RefreshTokenFamily, RefreshTokenFamily.id == RefreshToken.family_id)
-        .where(RefreshToken.token_hash == token_hash)
+        .where(RefreshTokenFamily.id == token_family.scalar_subquery())
         .with_for_update()
     )
-    row = result.one_or_none()
+    row = family.one_or_none()
     if row is None:  # the member was removed a moment ago
         return None
+    # A separate query, because the one above does not see what changed while it waited.
+    used_at = await connection.scalar(
+        select(RefreshToken.used_at).where(RefreshToken.token_hash == token_hash)
+    )
 
     now = datetime.now(UTC)
     presented = PresentedToken(
-        used_at=row.used_at, family_revoked_at=row.revoked_at, family_expires_at=row.expires_at
+        used_at=used_at, family_revoked_at=row.revoked_at, family_expires_at=row.expires_at
     )
     match decide_refresh(presented, now):
         case RefreshDecision.REJECT:

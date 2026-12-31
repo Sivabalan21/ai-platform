@@ -5,7 +5,7 @@ from httpx import AsyncClient
 
 from app.auth.permissions import load_permission_file, require_permission
 from tests.auth.conftest import LogInAs
-from tests.tenancy.helpers import Tenants, query, run_sql
+from tests.tenancy.helpers import ALLOW_NO_ADMIN, Tenants, query, run_sql
 
 GIVE_ROLE = "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = '{}')"
 
@@ -92,7 +92,7 @@ async def test_demotion_applies_to_the_next_request(
     await log_in_as("admin")
     assert (await client.get("/members")).status_code == 200
 
-    await query(tenants.admin_url, GIVE_ROLE.format("viewer"))
+    await query(tenants.admin_url, ALLOW_NO_ADMIN, GIVE_ROLE.format("viewer"))
 
     assert (await client.get("/members")).status_code == 403
 
@@ -103,6 +103,7 @@ async def test_custom_role_works_without_changing_the_route(
     await log_in_as("viewer")
     await query(
         tenants.admin_url,
+        ALLOW_NO_ADMIN,
         f"INSERT INTO roles (org_id, name) VALUES ('{tenants.org_a}', 'Support')",  # noqa: S608
         GIVE_ROLE.format("Support") + f" WHERE org_id = '{tenants.org_a}'",
     )

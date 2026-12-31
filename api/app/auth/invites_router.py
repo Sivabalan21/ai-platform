@@ -2,24 +2,28 @@
 
 import logging
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
-from app.auth.context import AuthDep
+from app.auth.context import AuthDep, not_authenticated
 from app.auth.fields import MIN_PASSWORD_LENGTH, AnyPassword, Email, Name, RequestBody, SecretToken
 from app.auth.invites import (
     AlreadyMemberError,
     InvalidInviteError,
+    InviteNotFoundError,
+    InviterRemovedError,
     NewAccountDetailsError,
-    RoleTooPowerfulError,
-    UnknownRoleError,
     WrongPasswordError,
     accept_invite,
+    cancel_invite,
     create_invite,
+    list_open_invites,
 )
 from app.auth.permissions import require_permission
+from app.auth.roles import RoleTooPowerfulError, UnknownRoleError
 from app.core.dependencies import EngineDep, SettingsDep
 from app.tenancy.dependencies import TenantSession
 
@@ -62,6 +66,8 @@ async def invite(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "This role can do more than your own"
         ) from None
+    except InviterRemovedError:
+        raise not_authenticated() from None
     except AlreadyMemberError:
         raise HTTPException(status.HTTP_409_CONFLICT, "This person is already a member") from None
 
@@ -71,6 +77,44 @@ async def invite(
     return InviteResponse(
         id=created.id, email=body.email, role=body.role, expires_at=created.expires_at
     )
+
+
+class OpenInviteResponse(BaseModel):
+    id: UUID
+    email: str
+    role: str
+    invited_by: str
+    created_at: datetime
+    expires_at: datetime
+
+
+@router.get("/invites", dependencies=[require_permission("members:invite")], tags=["members"])
+async def get_invites(
+    session: TenantSession,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+) -> list[OpenInviteResponse]:
+    """Invites that nobody has accepted yet, newest first. The secrets cannot be read back."""
+    invites = await list_open_invites(session, limit=limit, offset=offset)
+    return [OpenInviteResponse(**vars(invite)) for invite in invites]
+
+
+@router.delete(
+    "/invites/{invite_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[require_permission("members:invite")],
+    tags=["members"],
+)
+async def delete_invite(invite_id: UUID, auth: AuthDep, session: TenantSession) -> None:
+    """Cancel an open invite. Its link stops working."""
+    try:
+        await cancel_invite(session, auth, invite_id)
+    except InviteNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invite not found") from None
+    except RoleTooPowerfulError:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "The role of this invite can do more than your own"
+        ) from None
 
 
 class AcceptInviteRequest(RequestBody):

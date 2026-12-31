@@ -11,7 +11,7 @@ from app.auth import login as login_module
 from app.auth.tokens import hash_token
 from app.core.config import Settings
 from app.tenancy.seed import PASSWORD
-from tests.tenancy.helpers import Tenants, query
+from tests.tenancy.helpers import ALLOW_NO_ADMIN, Tenants, query
 
 ASHA = "asha@acme-a.test"
 DANA = "dana@consultant.test"  # belongs to both companies
@@ -120,7 +120,7 @@ async def test_cannot_log_in_to_an_org_without_membership(
     tenants: Tenants, client: AsyncClient
 ) -> None:
     other_org = await log_in(client, ASHA, organization_id=str(tenants.org_b))
-    await query(tenants.admin_url, "DELETE FROM memberships")
+    await query(tenants.admin_url, ALLOW_NO_ADMIN, "DELETE FROM memberships")
     no_org_left = await log_in(client, ASHA)
 
     assert (other_org.status_code, no_org_left.status_code) == (403, 403)
@@ -133,7 +133,11 @@ async def test_removing_a_member_deletes_only_their_logins_in_that_org(
     for org_id in (tenants.org_a, tenants.org_b):
         await log_in(client, DANA, organization_id=str(org_id))
 
-    await query(tenants.admin_url, f"DELETE FROM memberships WHERE org_id = '{tenants.org_a}'")  # noqa: S608
+    await query(
+        tenants.admin_url,
+        ALLOW_NO_ADMIN,
+        f"DELETE FROM memberships WHERE org_id = '{tenants.org_a}'",  # noqa: S608
+    )  # noqa: S608
 
     assert await query(tenants.admin_url, "SELECT org_id FROM refresh_tokens") == [tenants.org_b]
 
@@ -199,3 +203,14 @@ async def test_text_that_cannot_be_encoded_is_refused(
 
     assert response.status_code == 422
     assert ["body", field] in [error["loc"] for error in response.json()["detail"]]
+
+
+async def test_upper_and_lower_case_accents_are_one_account(client: AsyncClient) -> None:
+    signup = {"organization_name": "Acme", "name": "Jan", "password": WRONG}
+    capital, small = "J\u030c@example.com", "\u01f0@example.com"
+
+    first = await client.post("/auth/signup", json={"email": capital, **signup})
+    second = await client.post("/auth/signup", json={"email": small, **signup})
+    login = await client.post("/auth/login", json={"email": small, "password": WRONG})
+
+    assert (first.status_code, second.status_code, login.status_code) == (201, 409, 200)
