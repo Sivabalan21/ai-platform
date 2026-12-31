@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from app.auth.invites_router import router as invites_router
+from app.auth.join_router import router as join_router
 from app.auth.roles_router import router as roles_router
 from app.auth.router import router as auth_router
 from app.core.config import Settings
@@ -36,4 +37,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(members_router)
     app.include_router(invites_router)
     app.include_router(roles_router)
+    app.include_router(join_router)
     return app

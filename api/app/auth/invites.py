@@ -11,11 +11,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.auth.accounts import prove_account
 from app.auth.context import AuthContext
-from app.auth.fields import MIN_PASSWORD_LENGTH
-from app.auth.login import FIND_LOGIN
 from app.auth.models import Invite
-from app.auth.passwords import hash_password, verify_password
 from app.auth.roles import (
     UnknownRoleError,
     find_role_to_give,
@@ -46,14 +44,6 @@ class InviterRemovedError(Exception):
 
 class InvalidInviteError(Exception):
     """Unknown, used, replaced or expired. Callers must not say which."""
-
-
-class WrongPasswordError(Exception):
-    """The email already has an account, and this is not its password."""
-
-
-class NewAccountDetailsError(Exception):
-    """A new account needs a name and a long enough password."""
 
 
 @dataclass(frozen=True)
@@ -127,18 +117,22 @@ async def refuse_member(session: AsyncSession, email: str) -> None:
         raise AlreadyMemberError
 
 
+async def take_turns_for_email(session: AsyncSession, org_id: UUID, email: str) -> None:
+    """Make everybody who lets this email into the organization wait for each other.
+
+    Otherwise two people inviting would not see each other's invite, and a weaker one could
+    replace a stronger one. An invite could also slip past somebody approving a request.
+    """
+    lock = func.hashtextextended(f"invite {org_id} {email}", 0)
+    await session.execute(select(func.pg_advisory_xact_lock(lock)))
+
+
 async def create_invite(
     session: AsyncSession, auth: AuthContext, *, email: str, role_name: str
 ) -> NewInvite:
     """Store an invite and return its secret. An open invite for the same email is replaced."""
     role_id = await find_role_to_give(session, auth.user_id, role_name)
-    # Two people inviting the same email take turns. Otherwise neither would see the other's
-    # invite, and a weaker one could replace a stronger one.
-    await session.execute(
-        select(
-            func.pg_advisory_xact_lock(func.hashtextextended(f"invite {auth.org_id} {email}", 0))
-        )
-    )
+    await take_turns_for_email(session, auth.org_id, email)
     await refuse_member(session, email)
     # Replacing an invite cancels it, so the same rule applies as for cancelling.
     await lock_weaker_invite(session, auth, Invite.email == email)
@@ -177,28 +171,19 @@ async def create_invite(
 async def accept_invite(
     engine: AsyncEngine, *, token: str, password: SecretStr, name: str | None
 ) -> UUID:
-    """Join the organization and return its id. There is no tenant yet, see ADR 0003.
-
-    A person with an account proves it with their password. If they could set a new one here, any
-    admin could take over an account by inviting its owner.
-    """
+    """Join the organization and return its id. There is no tenant yet, see ADR 0003."""
     token_hash = hash_token(token)
     async with engine.begin() as connection:
         email = await connection.scalar(FIND_INVITE_EMAIL, {"token_hash": token_hash})
-        if email is None:
-            raise InvalidInviteError
-        account = (await connection.execute(FIND_LOGIN, {"email": email})).one_or_none()
-
-    values = {"token_hash": token_hash, "user_id": None, "user_name": None, "password_hash": None}
-    if account is not None:
-        if not await verify_password(account.password_hash, password):
-            raise WrongPasswordError
-        values["user_id"] = account.user_id
-    else:
-        if name is None or len(password.get_secret_value()) < MIN_PASSWORD_LENGTH:
-            raise NewAccountDetailsError
-        values["user_name"] = name
-        values["password_hash"] = await hash_password(password)
+    if email is None:
+        raise InvalidInviteError
+    proof = await prove_account(engine, email=email, password=password, name=name)
+    values = {
+        "token_hash": token_hash,
+        "user_id": proof.user_id,
+        "user_name": name,
+        "password_hash": proof.password_hash,
+    }
 
     # The function checks the invite again, because time has passed since the first look.
     async with engine.begin() as connection:

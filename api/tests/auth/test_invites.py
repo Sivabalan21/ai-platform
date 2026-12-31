@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.auth.invites import ACCEPT_INVITE
 from app.auth.tokens import hash_token
 from tests.auth.conftest import LogInAs
+from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask
 from tests.tenancy.helpers import (
     ALLOW_NO_ADMIN,
     ORG_A,
@@ -24,8 +25,6 @@ from tests.tenancy.helpers import (
     wait_until_blocked,
 )
 
-NEW = "nina@example.com"
-NEW_PASSWORD = "a long test phrase"  # noqa: S105  # pragma: allowlist secret
 MEMBERS = (
     "SELECT u.email || ' ' || r.name FROM memberships m JOIN users u ON u.id = m.user_id "
     "JOIN roles r ON r.id = m.role_id WHERE m.org_id = '{}'"
@@ -92,6 +91,19 @@ async def test_invite_works_once_even_when_used_simultaneously(
 
     assert sorted(response.status_code for response in responses) == [200, 400, 400]
     assert (await accept(client, token, name="N", password=NEW_PASSWORD)).status_code == 400
+
+
+async def test_accepting_deletes_the_open_request_of_the_same_person(
+    tenants: Tenants, client: AsyncClient, link: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    await ask(client, link)
+    await ask(client, link, "other@example.com")
+    token = await invite_token(client, caplog)
+
+    assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 200
+
+    requests = "SELECT email FROM join_requests"
+    assert await query(tenants.admin_url, requests) == ["other@example.com"]
 
 
 @pytest.fixture

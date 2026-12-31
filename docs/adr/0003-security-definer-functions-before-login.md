@@ -4,8 +4,8 @@
 - Date: 2026-12-30
 
 ## Context
-Row-level security shows a request only the rows of its current organization (ADR 0002). Signup, login, token refresh
-and accepting an invite all start before the organization is known. Login must find a user by email while the policies
+Row-level security shows a request only the rows of its current organization (ADR 0002). Signup, login, token refresh,
+accepting an invite and asking to join all start before the organization is known. Login must find a user by email while the policies
 hide every user, and signup must create rows in tables that `app_user` can only read. We need a way to do these few
 jobs without weakening isolation for every other request.
 
@@ -30,6 +30,9 @@ Password hashes are in their own table, `user_credentials`, which `app_user` can
 ## Consequences
 - Easier: normal requests keep strict policies. `app_user` still cannot write to `users` or add a membership. It can
   change a member's role or remove a member, but only within the current organization.
+- Exception: approving and rejecting a request to join happen inside a known organization, but use functions too.
+  Approving creates an account, and `app_user` cannot read the waiting password hash. Both functions check
+  `current_org_id()` themselves, because row-level security does not limit them.
 - Harder: changing one of these functions needs a migration, and its SQL needs the same review as a policy.
 - Watch: the functions belong to the migration login, which has more rights than they need. They must never build SQL
   from their arguments. A separate owner with only the needed table rights would limit the damage of a mistake.
@@ -40,4 +43,5 @@ Password hashes are in their own table, `user_credentials`, which `app_user` can
 ## Evidence
 - `api/tests/auth/test_database_access.py`: only the listed functions skip RLS, each is locked down, and `app_user`
   cannot touch password hashes.
+- `api/tests/auth/test_join_answers.py`: one organization cannot answer the requests of another.
 - `api/tests/auth/test_signup.py`: signup creates everything or nothing, and cannot take over an existing account.
