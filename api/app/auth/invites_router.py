@@ -13,13 +13,13 @@ from app.auth.invites import (
     AlreadyMemberError,
     InvalidInviteError,
     NewAccountDetailsError,
-    RoleTooPowerfulError,
     UnknownRoleError,
     WrongPasswordError,
     accept_invite,
     create_invite,
 )
 from app.auth.permissions import require_permission
+from app.auth.roles import RoleTooPowerfulError
 from app.core.dependencies import EngineDep, SettingsDep
 from app.tenancy.dependencies import TenantSession
 

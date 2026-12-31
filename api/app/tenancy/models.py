@@ -7,7 +7,7 @@ Built-in roles and the list of permissions are shared by all tenants. A custom r
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -39,7 +39,20 @@ class Role(Base):
     """A built-in role has no org_id and every organization can use it."""
 
     __tablename__ = "roles"
-    __table_args__ = (UniqueConstraint("org_id", "name", postgresql_nulls_not_distinct=True),)
+    __table_args__ = (
+        # Names ignore case. Two built-in roles without org_id count as the same organization.
+        Index(
+            "ix_roles_org_id",
+            "org_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint(
+            "org_id IS NULL OR lower(name) NOT IN ('admin', 'engineer', 'pm', 'analyst', 'viewer')",
+            name="name_not_built_in",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
     org_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))

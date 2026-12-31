@@ -15,8 +15,9 @@ from app.auth.fields import MIN_PASSWORD_LENGTH
 from app.auth.login import FIND_LOGIN
 from app.auth.models import Invite
 from app.auth.passwords import hash_password, verify_password
+from app.auth.roles import permissions_of_role, refuse_stronger
 from app.auth.tokens import hash_token
-from app.tenancy.models import Membership, Role, RolePermission, User
+from app.tenancy.models import Role, User
 
 INVITE_LIFETIME = timedelta(days=7)
 
@@ -26,10 +27,6 @@ ACCEPT_INVITE = text("SELECT accept_invite(:token_hash, :user_id, :user_name, :p
 
 class UnknownRoleError(Exception):
     """The organization has no role with this name."""
-
-
-class RoleTooPowerfulError(Exception):
-    """The role can do something that the person inviting cannot."""
 
 
 class AlreadyMemberError(Exception):
@@ -62,16 +59,7 @@ async def find_role_to_give(session: AsyncSession, giver_id: UUID, role_name: st
         raise UnknownRoleError
     [role_id] = role_ids
 
-    own_permissions = (
-        select(RolePermission.permission)
-        .join(Membership, Membership.role_id == RolePermission.role_id)
-        .where(Membership.user_id == giver_id)
-    )
-    extra = select(RolePermission.permission).where(
-        RolePermission.role_id == role_id, RolePermission.permission.not_in(own_permissions)
-    )
-    if (await session.scalars(extra)).first() is not None:
-        raise RoleTooPowerfulError
+    await refuse_stronger(session, giver_id, await permissions_of_role(session, role_id))
     return role_id
 
 

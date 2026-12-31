@@ -81,6 +81,7 @@ class Invite(Base):
     __tablename__ = "invites"
     __table_args__ = (
         CheckConstraint("email = lower(email)", name="email_lowercase"),
+        CheckConstraint("role_id IS NOT NULL OR accepted_at IS NOT NULL", name="open_has_role"),
         ForeignKeyConstraint(
             ["invited_by", "org_id"],
             ["memberships.user_id", "memberships.org_id"],
@@ -93,7 +94,10 @@ class Invite(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
     org_id: Mapped[UUID]
     email: Mapped[str]
-    role_id: Mapped[UUID] = mapped_column(ForeignKey("roles.id"), index=True)
+    # Empty only when the invite was accepted and its role has been deleted since.
+    role_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("roles.id", ondelete="SET NULL"), index=True
+    )
     token_hash: Mapped[str] = mapped_column(unique=True)
     invited_by: Mapped[UUID]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

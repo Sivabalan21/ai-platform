@@ -3,7 +3,7 @@
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
 
 from tests.tenancy.helpers import ORG_A, ORG_B, run_as_app, run_sql
 
@@ -63,9 +63,9 @@ def test_member_can_have_own_custom_role_but_not_another_orgs(
 def test_role_names_are_unique_within_an_org_and_among_built_in_roles(
     migrated_database: str, org: str
 ) -> None:
-    name = "admin" if org == "NULL" else "Support"
+    name = "Admin" if org == "NULL" else "SUPPORT"  # differs only in case
 
-    with pytest.raises(IntegrityError, match="uq_roles_org_id"):
+    with pytest.raises(IntegrityError, match="ix_roles_org_id"):
         run_sql(migrated_database, f"INSERT INTO roles (org_id, name) VALUES ({org}, '{name}')")  # noqa: S608
 
 
@@ -87,3 +87,43 @@ def test_downgrade_refuses_to_lose_custom_roles(
         command.downgrade(alembic_config, "0002")
 
     assert "Support" in run_sql(migrated_database, "SELECT name FROM roles")
+
+
+@pytest.mark.usefixtures("custom_roles")
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE roles SET name = 'x' WHERE name IN ('viewer', 'Legal') RETURNING id",
+        "DELETE FROM roles WHERE name IN ('viewer', 'Legal') RETURNING id",
+        "DELETE FROM role_permissions WHERE role_id NOT IN "
+        "(SELECT id FROM roles WHERE name = 'Support') RETURNING role_id",
+    ],
+)
+def test_database_protects_built_in_and_other_orgs_roles(app_url: str, change: str) -> None:
+    """Even code that forgets every check cannot change these rows."""
+    assert run_as_app(app_url, ORG_A, change) == []
+
+
+@pytest.mark.usefixtures("custom_roles")
+@pytest.mark.parametrize("org", ["NULL", f"'{ORG_B}'"])
+def test_database_refuses_a_new_role_outside_the_org(app_url: str, org: str) -> None:
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        run_as_app(app_url, ORG_A, f"INSERT INTO roles (org_id, name) VALUES ({org}, 'New')")  # noqa: S608
+
+
+@pytest.mark.usefixtures("custom_roles")
+@pytest.mark.parametrize("role", ["viewer", "Legal"])
+def test_database_refuses_new_permissions_for_these_roles(
+    migrated_database: str, app_url: str, role: str
+) -> None:
+    [role_id] = run_sql(migrated_database, f"SELECT id FROM roles WHERE name = '{role}'")  # noqa: S608
+    add = f"INSERT INTO role_permissions VALUES ('{role_id}', 'roles:manage')"  # noqa: S608
+
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        run_as_app(app_url, ORG_A, add)
+
+
+@pytest.mark.usefixtures("custom_roles")
+def test_custom_role_cannot_use_a_built_in_name(app_url: str) -> None:
+    with pytest.raises(IntegrityError, match="ck_roles_name_not_built_in"):
+        run_as_app(app_url, ORG_A, f"INSERT INTO roles (org_id, name) VALUES ('{ORG_A}', 'ADMIN')")  # noqa: S608
