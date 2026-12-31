@@ -1,10 +1,13 @@
 """Asking to join an organization through its link (needs `make up`)."""
 
 import asyncio
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
 
+from app.auth import join_requests
+from app.auth.accounts import AccountProof, prove_account
 from app.auth.join_requests import MAX_OPEN_REQUESTS
 from app.tenancy.seed import PASSWORD
 from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask, sign_up
@@ -47,12 +50,25 @@ async def test_old_unknown_and_switched_off_links_are_refused(
     new_link = (await client.post("/join-link")).json()["token"]
     replaced = await ask(client, link)
     unknown = await ask(client, "made-up")
+    zero_byte = await ask(client, "a\x00b")
     await client.delete("/join-link")
     switched_off = await ask(client, new_link)
 
-    assert [r.status_code for r in (replaced, unknown, switched_off)] == [400, 400, 400]
+    assert [r.status_code for r in (replaced, unknown, zero_byte, switched_off)] == [400] * 4
     assert replaced.json() == unknown.json() == switched_off.json()
     assert await query(tenants.admin_url, "SELECT count(*) FROM join_requests") == [0]
+
+
+async def test_link_switched_off_during_the_password_work_is_refused(
+    tenants: Tenants, client: AsyncClient, link: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def switch_off_then_prove(*args: Any, **kwargs: Any) -> AccountProof:
+        await query(tenants.admin_url, "DELETE FROM join_links")
+        return await prove_account(*args, **kwargs)
+
+    monkeypatch.setattr(join_requests, "prove_account", switch_off_then_prove)
+
+    assert (await ask(client, link)).status_code == 400
 
 
 async def test_existing_account_needs_its_own_password(

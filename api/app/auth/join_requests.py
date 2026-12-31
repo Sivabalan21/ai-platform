@@ -61,6 +61,8 @@ class OpenRequest:
 
 
 async def find_organization(transaction: AsyncSession, token: str) -> Row[tuple[UUID, str]]:
+    if "\x00" in token:  # Postgres cannot store a zero byte, so asking it would be an error
+        raise InvalidJoinLinkError
     link = (await transaction.execute(FIND_JOIN_LINK, {"token": token})).one_or_none()
     if link is None:
         raise InvalidJoinLinkError
@@ -95,11 +97,13 @@ async def ask_to_join(
         await session.execute(select(func.pg_advisory_xact_lock(lock)))
 
         await delete_dead_requests(session, email, proof)
-        await refuse_member(session, email)
         is_open = JoinRequest.status == "pending"
         same_email = select(JoinRequest.id).where(is_open, JoinRequest.email == email)
         if await session.scalar(same_email) is not None:
             raise AlreadyRequestedError
+        # Only after the check above: if the request is approved at this moment, one of the two
+        # checks still sees it.
+        await refuse_member(session, email)
         count = await session.scalar(select(func.count(JoinRequest.id)).where(is_open))
         if (count or 0) >= MAX_OPEN_REQUESTS:
             raise TooManyRequestsError
@@ -150,9 +154,10 @@ async def approve_request(
     if email is None:
         raise RequestNotOpenError
     await take_turns_for_email(session, auth.org_id, email)
-    await refuse_member(session, email)
     # Approving also cancels an open invite, so the same rule applies as for cancelling.
     await lock_weaker_invite(session, auth, Invite.email == email)
+    # Only now, because we may have waited for the person to accept that invite.
+    await refuse_member(session, email)
     values = {"request_id": request_id, "role_id": role_id, "decided_by": auth.user_id}
     try:
         # The function looks at the request again, because another admin may have been faster.

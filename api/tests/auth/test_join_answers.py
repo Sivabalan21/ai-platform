@@ -113,6 +113,38 @@ async def test_cannot_approve_when_the_email_got_an_account_meanwhile(
     assert await query(tenants.admin_url, STORED) == ["pending false"]
 
 
+async def test_cannot_approve_when_the_account_changed_its_email(
+    tenants: Tenants, client: AsyncClient, link: str
+) -> None:
+    """The admin would approve an address that no longer belongs to this person."""
+    await sign_up(client, "omar@example.com")
+    await ask(client, link, "omar@example.com")
+    change = "UPDATE users SET email = 'new@example.com' WHERE email = 'omar@example.com'"
+    await query(tenants.admin_url, change)
+
+    assert (await approve(client, await request_id(client))).status_code == 409
+
+
+async def test_removing_a_member_also_deletes_their_open_request(
+    tenants: Tenants, client: AsyncClient, link: str
+) -> None:
+    await sign_up(client, "omar@example.com")
+    await ask(client, link, "omar@example.com")
+    await ask(client, link)  # somebody else's request must stay
+    await query(
+        tenants.admin_url,
+        "INSERT INTO memberships (user_id, org_id, role_id) "  # noqa: S608
+        f"SELECT u.id, '{tenants.org_a}', r.id FROM users u, roles r "
+        "WHERE u.email = 'omar@example.com' AND r.name = 'viewer'",
+    )
+    members = (await client.get("/members")).json()
+    [omar] = [m["user_id"] for m in members if m["name"] == "Omar"]
+
+    assert (await client.delete(f"/members/{omar}")).is_success
+
+    assert [r["email"] for r in (await client.get("/join-requests")).json()] == [NEW]
+
+
 async def test_expired_request_cannot_be_answered(
     tenants: Tenants, client: AsyncClient, link: str
 ) -> None:

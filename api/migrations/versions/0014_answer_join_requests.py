@@ -33,8 +33,8 @@ def upgrade() -> None:
             IF NOT FOUND THEN
                 RETURN 'not_open';
             END IF;
-            -- accept_invite() also locks the invite before it touches users. Another order here
-            -- could make the two wait for each other forever.
+            -- Only a backup: the API locks the invite before it calls this, in the same order as
+            -- accept_invite(). Otherwise the two could wait for each other forever.
             PERFORM 1 FROM invites
             WHERE org_id = request.org_id AND email = request.email AND accepted_at IS NULL
             FOR UPDATE;

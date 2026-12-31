@@ -14,8 +14,10 @@ from httpx import AsyncClient, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import join_requests
 from app.auth.context import AuthContext
-from app.auth.invites import create_invite
+from app.auth.invites import create_invite, refuse_member
+from app.auth.join_requests import MAX_OPEN_REQUESTS
 from app.auth.tokens import hash_token
 from app.tenancy.current_org import set_current_org
 from app.tenancy.seed import PASSWORD
@@ -259,3 +261,50 @@ async def test_no_invite_stays_open_when_it_is_sent_during_an_approval(
 
     assert (await approval).status_code == 200
     assert await query(tenants.admin_url, "SELECT count(*) FROM invites") == [0]
+
+
+@pytest.mark.parametrize(
+    ("already_open", "email", "status"),
+    [(0, NEW, 409), (MAX_OPEN_REQUESTS - 1, "last@example.com", 429)],
+)
+async def test_two_people_asking_at_once_take_turns(
+    tenants: Tenants,
+    client: AsyncClient,
+    link: str,
+    during: During,
+    already_open: int,
+    email: str,
+    status: int,
+) -> None:
+    """The first takes the same lock as ask_to_join. The second must wait and then see it."""
+    columns = "INSERT INTO join_requests (org_id, email, name, password_hash, expires_at) "
+    values = f"SELECT '{tenants.org_a}', {{}}, 'N', 'x', now() + interval '1 day' FROM {{}}"  # noqa: S608
+    fill = columns + values.format("n || '@example.com'", f"generate_series(1, {already_open}) n")
+    await query(tenants.admin_url, fill)
+    lock = f"SELECT pg_advisory_xact_lock(hashtextextended('join requests {tenants.org_a}', 0))"
+    first = f"WITH l AS MATERIALIZED ({lock}) " + columns + values.format(f"'{email}'", "l")
+
+    response = await during(first, ask(client, link))
+
+    assert response.status_code == status
+
+
+async def test_asking_again_while_the_request_is_approved(
+    tenants: Tenants,
+    app: FastAPI,
+    client: AsyncClient,
+    link: str,
+    request_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The approval lands right after the membership check, wherever that check is."""
+
+    async def refuse_then_approve(session: AsyncSession, email: str) -> None:
+        await refuse_member(session, email)
+        async with app.state.engine.begin() as connection:
+            await set_current_org(connection, tenants.org_a)
+            await connection.execute(text(APPROVE))
+
+    monkeypatch.setattr(join_requests, "refuse_member", refuse_then_approve)
+
+    assert (await ask(client, link)).status_code == 409

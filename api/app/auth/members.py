@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import AuthContext
-from app.auth.models import Invite
+from app.auth.models import Invite, JoinRequest
 from app.auth.roles import (
     UnknownRoleError,
     find_role_to_give,
@@ -64,9 +64,12 @@ async def remove_member(session: AsyncSession, auth: AuthContext, user_id: UUID)
     The database also deletes their logins here and the invites they sent.
     """
     await lock_weaker_member(session, auth, user_id)
-    # Otherwise an invite that is still open would let them back in.
+    # Otherwise an open invite, or approving an old request, would let them back in.
     email = select(User.email).where(User.id == user_id).scalar_subquery()
     await session.execute(delete(Invite).where(Invite.email == email, Invite.accepted_at.is_(None)))
+    await session.execute(
+        delete(JoinRequest).where(JoinRequest.email == email, JoinRequest.status == "pending")
+    )
     try:
         await session.execute(delete(Membership).where(Membership.user_id == user_id))
     except IntegrityError as error:
