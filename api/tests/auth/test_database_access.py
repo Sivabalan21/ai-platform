@@ -14,6 +14,8 @@ PRIVILEGED_FUNCTIONS = {
     "find_invite_email",
     "accept_invite",
     "find_join_link",
+    "approve_join_request",
+    "reject_join_request",
 }
 IN_PUBLIC_SCHEMA = "pronamespace = 'public'::regnamespace AND prosecdef"
 

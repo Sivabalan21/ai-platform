@@ -3,40 +3,19 @@
 import asyncio
 
 import pytest
-from httpx import AsyncClient, Response
+from httpx import AsyncClient
 
 from app.auth.join_requests import MAX_OPEN_REQUESTS
 from app.tenancy.seed import PASSWORD
-from tests.auth.conftest import LogInAs
+from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask, sign_up
 from tests.tenancy.helpers import ORG_A, ORG_B, Tenants, query, run_as_app, run_sql
 
-NEW = "nina@example.com"
-NEW_PASSWORD = "a long test phrase"  # noqa: S105  # pragma: allowlist secret
 EXPIRE = "UPDATE join_requests SET expires_at = now() - interval '1 minute'"
 # Everything that a request must not touch before somebody approves it.
 ACCOUNTS = (
     "SELECT (SELECT count(*) FROM users) || ' ' || (SELECT count(*) FROM memberships) || ' ' || "
     "(SELECT string_agg(password_hash, ',' ORDER BY user_id) FROM user_credentials)"
 )
-
-
-@pytest.fixture
-async def link(client: AsyncClient, log_in_as: LogInAs) -> str:
-    """The join link of acme-a. The client stays logged in as its admin."""
-    await log_in_as("admin")
-    return str((await client.post("/join-link")).json()["token"])
-
-
-async def ask(
-    client: AsyncClient, link: str, email: str = NEW, password: str = NEW_PASSWORD
-) -> Response:
-    body = {"token": link, "email": email, "name": "Nina", "password": password}
-    return await client.post("/auth/join-requests", json=body)
-
-
-async def sign_up(client: AsyncClient, email: str) -> None:
-    body = {"organization_name": "Own", "name": "Omar", "email": email, "password": NEW_PASSWORD}
-    assert (await client.post("/auth/signup", json=body)).status_code == 201
 
 
 async def test_asking_gives_no_access(tenants: Tenants, client: AsyncClient, link: str) -> None:

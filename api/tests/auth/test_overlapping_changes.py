@@ -16,9 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import AuthContext
 from app.auth.invites import create_invite
+from app.auth.tokens import hash_token
 from app.tenancy.current_org import set_current_org
 from app.tenancy.seed import PASSWORD
 from tests.auth.conftest import LogInAs
+from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask
 from tests.tenancy.helpers import Tenants, query, wait_until_blocked
 
 type During = Callable[[str, Awaitable[Response]], Awaitable[Response]]
@@ -29,6 +31,15 @@ GIVE = (
     "WHERE user_id = (SELECT id FROM users WHERE name = '{}')"
 )
 DELETE_SUPPORT = "DELETE FROM roles WHERE name = 'Support'"
+APPROVE = (
+    "SELECT approve_join_request(j.id, r.id, m.user_id) FROM join_requests j, roles r, "
+    "memberships m WHERE r.name = 'viewer' LIMIT 1"
+)
+REJECT = "SELECT reject_join_request(j.id, m.user_id) FROM join_requests j, memberships m LIMIT 1"
+ROLES_OF_NINA = (
+    "SELECT r.name FROM memberships m JOIN roles r ON r.id = m.role_id "
+    "JOIN users u ON u.id = m.user_id WHERE u.name = 'Nina'"
+)
 
 
 @pytest.fixture
@@ -160,3 +171,91 @@ async def test_removing_a_member_during_their_token_refresh_does_not_deadlock(
         await connection.execute(text(REMOVE.format("Ben")))
 
     assert (await refresh).status_code == 401
+
+
+@pytest.fixture
+async def request_url(client: AsyncClient, ids: dict[str, str], link: str) -> str:
+    """An open request from Nina. The client is logged in as Asha."""
+    assert (await ask(client, link)).status_code == 202
+    [waiting] = (await client.get("/join-requests")).json()
+    return f"/join-requests/{waiting['id']}"
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "roles"),
+    [
+        (APPROVE, "approve", ["viewer"]),
+        (APPROVE, "reject", ["viewer"]),
+        (REJECT, "approve", []),
+        (REJECT, "reject", []),
+    ],
+)
+async def test_only_the_first_answer_to_a_request_counts(
+    tenants: Tenants,
+    client: AsyncClient,
+    request_url: str,
+    during: During,
+    first: str,
+    second: str,
+    roles: list[str],
+) -> None:
+    body = {"role": "admin"} if second == "approve" else None
+
+    response = await during(first, client.post(f"{request_url}/{second}", json=body))
+
+    assert response.status_code == 404
+    assert await query(tenants.admin_url, ROLES_OF_NINA) == roles
+
+
+async def test_approving_with_a_role_that_is_being_deleted(
+    tenants: Tenants, client: AsyncClient, request_url: str, during: During
+) -> None:
+    request = client.post(f"{request_url}/approve", json={"role": "Support"})
+
+    assert (await during(DELETE_SUPPORT, request)).status_code == 422
+    assert await query(tenants.admin_url, "SELECT name FROM users WHERE name = 'Nina'") == []
+
+
+@pytest.fixture
+async def invite_for_nina(tenants: Tenants, app: FastAPI, ids: dict[str, str]) -> str:
+    asha = AuthContext(user_id=UUID(ids["Asha"]), org_id=tenants.org_a)
+    async with AsyncSession(app.state.engine) as session, session.begin():
+        await set_current_org(session, tenants.org_a)
+        return (await create_invite(session, asha, email=NEW, role_name="pm")).token
+
+
+async def test_approving_while_the_person_accepts_an_invite(
+    tenants: Tenants, client: AsyncClient, request_url: str, invite_for_nina: str, during: During
+) -> None:
+    accept = f"SELECT accept_invite('{hash_token(invite_for_nina)}', NULL, 'Nina', 'hash')"  # noqa: S608
+
+    response = await during(accept, client.post(f"{request_url}/approve", json={"role": "viewer"}))
+
+    assert response.status_code == 409
+    assert await query(tenants.admin_url, ROLES_OF_NINA) == ["pm"]
+
+
+async def test_accepting_an_invite_while_the_request_is_approved(
+    tenants: Tenants, client: AsyncClient, request_url: str, invite_for_nina: str, during: During
+) -> None:
+    body = {"token": invite_for_nina, "name": "Nina", "password": NEW_PASSWORD}
+
+    response = await during(APPROVE, client.post("/auth/accept-invite", json=body))
+
+    assert response.status_code == 400
+    assert await query(tenants.admin_url, ROLES_OF_NINA) == ["viewer"]
+
+
+async def test_no_invite_stays_open_when_it_is_sent_during_an_approval(
+    tenants: Tenants, app: FastAPI, client: AsyncClient, ids: dict[str, str], request_url: str
+) -> None:
+    asha = AuthContext(user_id=UUID(ids["Asha"]), org_id=tenants.org_a)
+    async with AsyncSession(app.state.engine) as session, session.begin():
+        await set_current_org(session, tenants.org_a)
+        await create_invite(session, asha, email=NEW, role_name="pm")
+        request = client.post(f"{request_url}/approve", json={"role": "viewer"})
+        approval = asyncio.create_task(request)
+        await wait_until_blocked(tenants.admin_url)
+
+    assert (await approval).status_code == 200
+    assert await query(tenants.admin_url, "SELECT count(*) FROM invites") == [0]

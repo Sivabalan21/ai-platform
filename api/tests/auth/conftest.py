@@ -48,3 +48,10 @@ def log_in_as(tenants: Tenants, client: AsyncClient, settings: Settings) -> LogI
         client.headers["Authorization"] = f"Bearer {token}"
 
     return send_token_for
+
+
+@pytest.fixture
+async def link(client: AsyncClient, log_in_as: LogInAs) -> str:
+    """The join link of acme-a. The client stays logged in as its admin."""
+    await log_in_as("admin")
+    return str((await client.post("/join-link")).json()["token"])

@@ -117,18 +117,22 @@ async def refuse_member(session: AsyncSession, email: str) -> None:
         raise AlreadyMemberError
 
 
+async def take_turns_for_email(session: AsyncSession, org_id: UUID, email: str) -> None:
+    """Make everybody who lets this email into the organization wait for each other.
+
+    Otherwise two people inviting would not see each other's invite, and a weaker one could
+    replace a stronger one. An invite could also slip past somebody approving a request.
+    """
+    lock = func.hashtextextended(f"invite {org_id} {email}", 0)
+    await session.execute(select(func.pg_advisory_xact_lock(lock)))
+
+
 async def create_invite(
     session: AsyncSession, auth: AuthContext, *, email: str, role_name: str
 ) -> NewInvite:
     """Store an invite and return its secret. An open invite for the same email is replaced."""
     role_id = await find_role_to_give(session, auth.user_id, role_name)
-    # Two people inviting the same email take turns. Otherwise neither would see the other's
-    # invite, and a weaker one could replace a stronger one.
-    await session.execute(
-        select(
-            func.pg_advisory_xact_lock(func.hashtextextended(f"invite {auth.org_id} {email}", 0))
-        )
-    )
+    await take_turns_for_email(session, auth.org_id, email)
     await refuse_member(session, email)
     # Replacing an invite cancels it, so the same rule applies as for cancelling.
     await lock_weaker_invite(session, auth, Invite.email == email)
