@@ -199,3 +199,14 @@ async def test_text_that_cannot_be_encoded_is_refused(
 
     assert response.status_code == 422
     assert ["body", field] in [error["loc"] for error in response.json()["detail"]]
+
+
+async def test_upper_and_lower_case_accents_are_one_account(client: AsyncClient) -> None:
+    signup = {"organization_name": "Acme", "name": "Jan", "password": WRONG}
+    capital, small = "J\u030c@example.com", "\u01f0@example.com"
+
+    first = await client.post("/auth/signup", json={"email": capital, **signup})
+    second = await client.post("/auth/signup", json={"email": small, **signup})
+    login = await client.post("/auth/login", json={"email": small, "password": WRONG})
+
+    assert (first.status_code, second.status_code, login.status_code) == (201, 409, 200)

@@ -1,5 +1,6 @@
 """Input rules shared by the account routes."""
 
+import unicodedata
 from typing import Annotated
 
 from pydantic import (
@@ -22,7 +23,8 @@ def normalize_email(email: str) -> str:
     Text that is not a valid email is only lowercased. Login then simply finds no account.
     """
     try:
-        return validate_email(email)[1].lower()
+        # Lowercasing can split an accented letter in two, so join them again afterwards.
+        return unicodedata.normalize("NFC", validate_email(email)[1].lower())
     except ValueError:
         return email.lower()
 

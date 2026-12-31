@@ -206,6 +206,20 @@ async def test_inviting_again_replaces_the_link_and_the_role(
             id="inviter was demoted",
         ),
         pytest.param(
+            # An engineer has every permission of the invited role, but may not invite.
+            "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = 'engineer')",
+            id="inviter may no longer invite",
+        ),
+        pytest.param(
+            # Being an admin in another company must not count here.
+            "WITH demoted AS (UPDATE memberships SET role_id = "
+            "(SELECT id FROM roles WHERE name = 'engineer')) "
+            "INSERT INTO memberships (user_id, org_id, role_id) "
+            "SELECT u.id, o.id, r.id FROM users u, organizations o, roles r "
+            "WHERE u.email = 'asha@acme-a.test' AND o.slug = 'acme-b' AND r.name = 'admin'",
+            id="inviter is an admin only in another company",
+        ),
+        pytest.param(
             # Still allowed to invite, but no longer to give the engineer role.
             "DELETE FROM role_permissions p USING roles r "
             "WHERE r.id = p.role_id AND r.name = 'admin' AND p.permission = 'projects:write'",
