@@ -13,7 +13,9 @@ from pydantic import (
     SecretStr,
     StringConstraints,
 )
+from sqlalchemy import select
 
+from app.auth.context import AuthDep
 from app.auth.login import (
     ChooseOrganizationError,
     InvalidLoginError,
@@ -24,6 +26,8 @@ from app.auth.refresh import InvalidRefreshTokenError, log_out, refresh_login
 from app.auth.signup import EmailTakenError, sign_up
 from app.auth.tokens import ACCESS_TOKEN_LIFETIME, TokenPair
 from app.core.dependencies import EngineDep, SettingsDep
+from app.tenancy.dependencies import TenantSession
+from app.tenancy.models import Membership, Organization, Role, User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -167,3 +171,39 @@ async def refresh(
 async def logout(body: RefreshTokenRequest, engine: EngineDep) -> None:
     """End this login. The answer is the same for an unknown token."""
     await log_out(engine, body.refresh_token.get_secret_value())
+
+
+class MeResponse(BaseModel):
+    user_id: UUID
+    email: str
+    name: str
+    organization_id: UUID
+    organization_name: str
+    role: str
+
+
+@router.get("/me")
+async def me(auth: AuthDep, session: TenantSession) -> MeResponse:
+    """Who the token belongs to, in which organization, and their role there right now."""
+    result = await session.execute(
+        select(
+            User.email,
+            User.name,
+            Organization.name.label("organization_name"),
+            Role.name.label("role"),
+        )
+        .select_from(Membership)
+        .join(User, User.id == Membership.user_id)
+        .join(Organization, Organization.id == Membership.org_id)
+        .join(Role, Role.id == Membership.role_id)
+        .where(Membership.user_id == auth.user_id, Membership.org_id == auth.org_id)
+    )
+    row = result.one()
+    return MeResponse(
+        user_id=auth.user_id,
+        email=row.email,
+        name=row.name,
+        organization_id=auth.org_id,
+        organization_name=row.organization_name,
+        role=row.role,
+    )

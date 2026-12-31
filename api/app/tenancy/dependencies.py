@@ -4,11 +4,13 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.context import AuthDep
+from app.auth.context import AuthDep, not_authenticated
 from app.core.dependencies import EngineDep
 from app.tenancy.current_org import set_current_org
+from app.tenancy.models import Membership
 
 
 async def get_tenant_session(engine: EngineDep, auth: AuthDep) -> AsyncIterator[AsyncSession]:
@@ -24,6 +26,12 @@ async def get_tenant_session(engine: EngineDep, auth: AuthDep) -> AsyncIterator[
         session.begin(),
     ):
         await set_current_org(session, auth.org_id)
+        # The token can be up to 15 minutes old, and the person may have been removed since.
+        membership = select(Membership.user_id).where(
+            Membership.user_id == auth.user_id, Membership.org_id == auth.org_id
+        )
+        if await session.scalar(membership) is None:
+            raise not_authenticated()
         yield session
 
 
