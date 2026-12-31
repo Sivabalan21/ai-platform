@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
+from app.auth.accounts import NewAccountDetailsError, WrongPasswordError
 from app.auth.context import AuthDep, not_authenticated
 from app.auth.fields import MIN_PASSWORD_LENGTH, AnyPassword, Email, Name, RequestBody, SecretToken
 from app.auth.invites import (
@@ -15,8 +16,6 @@ from app.auth.invites import (
     InvalidInviteError,
     InviteNotFoundError,
     InviterRemovedError,
-    NewAccountDetailsError,
-    WrongPasswordError,
     accept_invite,
     cancel_invite,
     create_invite,

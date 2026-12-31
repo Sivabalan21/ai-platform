@@ -4,8 +4,8 @@
 - Date: 2026-12-30
 
 ## Context
-Row-level security shows a request only the rows of its current organization (ADR 0002). Signup, login, token refresh
-and accepting an invite all start before the organization is known. Login must find a user by email while the policies
+Row-level security shows a request only the rows of its current organization (ADR 0002). Signup, login, token refresh,
+accepting an invite and asking to join all start before the organization is known. Login must find a user by email while the policies
 hide every user, and signup must create rows in tables that `app_user` can only read. We need a way to do these few
 jobs without weakening isolation for every other request.
 

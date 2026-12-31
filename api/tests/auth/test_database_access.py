@@ -13,6 +13,7 @@ PRIVILEGED_FUNCTIONS = {
     "find_refresh_token_org",
     "find_invite_email",
     "accept_invite",
+    "find_join_link",
 }
 IN_PUBLIC_SCHEMA = "pronamespace = 'public'::regnamespace AND prosecdef"
 
@@ -43,6 +44,9 @@ def test_privileged_functions_are_locked_down(migrated_database: str) -> None:
         "INSERT INTO user_credentials (user_id, password_hash) VALUES (gen_random_uuid(), 'x')",
         "UPDATE user_credentials SET password_hash = 'x'",
         "DELETE FROM user_credentials",
+        "SELECT password_hash FROM join_requests",
+        "UPDATE join_requests SET password_hash = 'x'",
+        "UPDATE join_requests SET status = 'approved'",
     ],
 )
 def test_app_user_cannot_touch_password_hashes(app_url: str, statement: str) -> None:

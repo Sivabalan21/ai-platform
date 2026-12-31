@@ -26,6 +26,7 @@ PUBLIC = {
     "POST /auth/refresh",
     "POST /auth/logout",
     "POST /auth/accept-invite",
+    "POST /auth/join-requests",
     # Generated API documentation
     "GET /docs",
     "GET /docs/oauth2-redirect",

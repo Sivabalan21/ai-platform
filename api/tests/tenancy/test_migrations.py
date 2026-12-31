@@ -19,6 +19,7 @@ TABLES = {
     "refresh_tokens",
     "invites",
     "join_links",
+    "join_requests",
 }
 
 
