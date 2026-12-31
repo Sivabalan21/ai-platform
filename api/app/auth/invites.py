@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import SecretStr
-from sqlalchemy import func, select, text
+from sqlalchemy import ColumnElement, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -15,9 +15,9 @@ from app.auth.fields import MIN_PASSWORD_LENGTH
 from app.auth.login import FIND_LOGIN
 from app.auth.models import Invite
 from app.auth.passwords import hash_password, verify_password
-from app.auth.roles import find_role_to_give
+from app.auth.roles import find_role_to_give, permissions_of_role, refuse_stronger
 from app.auth.tokens import hash_token
-from app.tenancy.models import User
+from app.tenancy.models import Role, User
 
 INVITE_LIFETIME = timedelta(days=7)
 
@@ -27,6 +27,10 @@ ACCEPT_INVITE = text("SELECT accept_invite(:token_hash, :user_id, :user_name, :p
 
 class AlreadyMemberError(Exception):
     """The email already belongs to a member of this organization."""
+
+
+class InviteNotFoundError(Exception):
+    """No open invite with this id in this organization."""
 
 
 class InvalidInviteError(Exception):
@@ -48,6 +52,63 @@ class NewInvite:
     token: str
 
 
+@dataclass(frozen=True)
+class OpenInvite:
+    id: UUID
+    email: str
+    role: str
+    invited_by: str
+    created_at: datetime
+    expires_at: datetime
+
+
+async def list_open_invites(session: AsyncSession, *, limit: int, offset: int) -> list[OpenInvite]:
+    """Invites that nobody has accepted, newest first. Expired ones stay in the list."""
+    rows = await session.execute(
+        select(
+            Invite.id,
+            Invite.email,
+            Role.name.label("role"),
+            User.name.label("invited_by"),
+            Invite.created_at,
+            Invite.expires_at,
+        )
+        .join(Role, Role.id == Invite.role_id)
+        .join(User, User.id == Invite.invited_by)
+        .where(Invite.accepted_at.is_(None))
+        .order_by(Invite.created_at.desc(), Invite.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    return [OpenInvite(**row._mapping) for row in rows]
+
+
+async def lock_weaker_invite(
+    session: AsyncSession, auth: AuthContext, condition: ColumnElement[bool]
+) -> UUID | None:
+    """Return the open invite, or None. Its role must not be able to do more than the caller.
+
+    The lock settles a race with the person accepting it: only one of the two can win.
+    """
+    result = await session.execute(
+        select(Invite.id, Invite.role_id)
+        .where(condition, Invite.accepted_at.is_(None))
+        .with_for_update()
+    )
+    invite = result.one_or_none()
+    if invite is None:
+        return None
+    await refuse_stronger(session, auth.user_id, await permissions_of_role(session, invite.role_id))
+    return UUID(str(invite.id))
+
+
+async def cancel_invite(session: AsyncSession, auth: AuthContext, invite_id: UUID) -> None:
+    """Make the link of an open invite useless."""
+    if await lock_weaker_invite(session, auth, Invite.id == invite_id) is None:
+        raise InviteNotFoundError
+    await session.execute(delete(Invite).where(Invite.id == invite_id))
+
+
 async def refuse_member(session: AsyncSession, email: str) -> None:
     """Row-level security shows only our own members, so this never reveals that somebody has an
     account in another organization."""
@@ -61,6 +122,8 @@ async def create_invite(
     """Store an invite and return its secret. An open invite for the same email is replaced."""
     role_id = await find_role_to_give(session, auth.user_id, role_name)
     await refuse_member(session, email)
+    # Replacing an invite cancels it, so the same rule applies as for cancelling.
+    await lock_weaker_invite(session, auth, Invite.email == email)
 
     token = secrets.token_urlsafe(32)
     expires_at = datetime.now(UTC) + INVITE_LIFETIME
