@@ -14,6 +14,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
+    { name = "pyyaml" },
     { name = "redis" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn" },
@@ -29,6 +30,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+    { name = "types-pyyaml" },
 ]
 
 [package.metadata]
@@ -40,6 +42,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.170.1" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyjwt", specifier = ">=2.15.1" },
+    { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "redis", specifier = ">=8.2.1" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.10" },
     { name = "uvicorn", specifier = ">=0.58.0" },
@@ -55,6 +58,7 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "ruff", specifier = ">=0.17.8" },
+    { name = "types-pyyaml", specifier = ">=6.0.12.20261230" },
 ]
 
 [[package]]
@@ -879,6 +883,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/91/87/250059077b15ef8892c054aa12a5cf4c7dc9e546c5d91bc07ccfb04c6e56/starlette-1.11.2.tar.gz", hash = "sha256:1b1fea89bb142be4c71d5f5570ad4f113a418c5909c5bb351a69a041a4cd89dc", size = 2752172, upload-time = "2026-12-19T14:19:32.972Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4f/c5/fe416a5a1e7666ad242bfe3fc875a3e0bc41636d0dbe55392ea6cabdda36/starlette-1.11.2-py3-none-any.whl", hash = "sha256:90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1", size = 81601, upload-time = "2026-12-19T14:19:31.431Z" },
+]
+
+[[package]]
+name = "types-pyyaml"
+version = "6.0.12.20261230"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/b8/e7/e15810d3b3934c3a971f2a3c567a4a72219ce0f64343444b0815d52d6764/types_pyyaml-6.0.12.20261230.tar.gz", hash = "sha256:690937b910b5bf94abf430304c6143fd45d1e8e0a0464b9a3c83f51c8a502dae", size = 20463, upload-time = "2026-12-30T08:45:55.927Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f3/9c/5a8404733994eae264c8dc64e00bc57c4b58ba4e643d9a02a7c176d7e8a5/types_pyyaml-6.0.12.20261230-py3-none-any.whl", hash = "sha256:a9947e0a80fdae5b4baa06f742d9d1d3d5642f8a731a5c70906e093fa5351206", size = 22057, upload-time = "2026-12-30T08:45:54.91Z" },
 ]
 
 [[package]]

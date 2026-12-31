@@ -1,0 +1,43 @@
+# What each built-in role may do. This file is the reference for reviews.
+# The API reads the rules from the database, because custom roles live there too. After a change
+# here, add a migration that makes the same change; a test fails until both agree.
+permissions:
+  members:read: See who belongs to the organization
+  members:invite: Invite people and choose their role
+  members:manage: Change a member's role or remove them
+  roles:manage: Create, edit and delete custom roles
+  projects:read: See projects
+  projects:write: Create, edit and delete projects
+  documents:read: Open documents, if the document's own access list allows it
+  documents:write: Upload, edit and delete documents
+
+roles:
+  admin:
+    - members:read
+    - members:invite
+    - members:manage
+    - roles:manage
+    - projects:read
+    - projects:write
+    - documents:read
+    - documents:write
+  engineer:
+    - members:read
+    - projects:read
+    - projects:write
+    - documents:read
+    - documents:write
+  pm:
+    - members:read
+    - projects:read
+    - projects:write
+    - documents:read
+    - documents:write
+  analyst:
+    - members:read
+    - projects:read
+    - documents:read
+    - documents:write
+  viewer:
+    - projects:read
+    - documents:read

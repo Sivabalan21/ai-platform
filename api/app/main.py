@@ -12,6 +12,7 @@ from app.core.dependencies import open_connections
 from app.core.errors import invalid_request
 from app.core.logging import configure_logging
 from app.health.router import router as health_router
+from app.tenancy.router import router as members_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -30,4 +31,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(members_router)
     return app

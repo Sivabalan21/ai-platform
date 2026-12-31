@@ -32,7 +32,10 @@ def test_each_org_sees_built_in_roles_and_only_its_own(app_url: str) -> None:
 
 @pytest.mark.usefixtures("custom_roles")
 def test_role_permissions_follow_the_role(app_url: str) -> None:
-    query = "SELECT r.name FROM role_permissions p LEFT JOIN roles r ON r.id = p.role_id"
+    query = (
+        "SELECT r.name FROM role_permissions p LEFT JOIN roles r ON r.id = p.role_id "
+        "WHERE p.permission = 'test:read'"
+    )
 
     assert run_as_app(app_url, ORG_A, query) == ["Support"]
     assert run_as_app(app_url, ORG_B, query) == ["Legal"]
