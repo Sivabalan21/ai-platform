@@ -14,6 +14,7 @@ TABLES = {
     "roles",
     "permissions",
     "role_permissions",
+    "user_credentials",
 }
 
 
@@ -47,8 +48,9 @@ def test_many_users_share_a_role_but_each_has_one_role_per_org(
     migrated_database: str,
 ) -> None:
     add_membership = (
-        "INSERT INTO memberships (user_id, org_id, role) "
-        "SELECT u.id, o.id, '{role}' FROM users u, organizations o WHERE {where}"
+        "INSERT INTO memberships (user_id, org_id, role_id) "
+        "SELECT u.id, o.id, r.id FROM users u, organizations o, roles r "
+        "WHERE r.name = '{role}' AND {where}"
     )
     run_sql(
         migrated_database,

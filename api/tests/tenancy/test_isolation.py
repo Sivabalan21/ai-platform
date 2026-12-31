@@ -39,13 +39,17 @@ def test_asking_for_another_tenant_by_name_finds_nothing(tenants: Tenants) -> No
 
 @pytest.mark.usefixtures("membership_writes")
 @pytest.mark.parametrize(
-    "statement", ["DELETE FROM memberships", "UPDATE memberships SET role = 'admin'"]
+    "statement",
+    [
+        "DELETE FROM memberships",
+        "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = 'admin')",
+    ],
 )
 def test_changes_without_where_leave_the_other_tenant_alone(
     tenants: Tenants, statement: str
 ) -> None:
     rows_of_b = (
-        "SELECT user_id::text || role FROM memberships "  # noqa: S608
+        "SELECT user_id::text || role_id FROM memberships "  # noqa: S608
         f"WHERE org_id = '{tenants.org_b}' ORDER BY user_id"
     )
     before = run_sql(tenants.admin_url, rows_of_b)

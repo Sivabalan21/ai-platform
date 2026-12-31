@@ -4,9 +4,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 
+from app.auth.router import router as auth_router
 from app.core.config import Settings
 from app.core.dependencies import open_connections
+from app.core.errors import invalid_request
 from app.core.logging import configure_logging
 from app.health.router import router as health_router
 
@@ -23,5 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
 
     app = FastAPI(title="Enterprise AI Platform", lifespan=lifespan)
+    app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health_router)
+    app.include_router(auth_router)
     return app

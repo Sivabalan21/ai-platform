@@ -14,7 +14,11 @@ from app.core.config import Settings
 @asynccontextmanager
 async def open_connections(settings: Settings) -> AsyncIterator[tuple[AsyncEngine, Redis]]:
     """Create the connection pools and always close them. Nothing connects until first use."""
-    engine = create_async_engine(settings.database_url.get_secret_value(), pool_pre_ping=True)
+    engine = create_async_engine(
+        settings.database_url.get_secret_value(),
+        pool_pre_ping=True,
+        hide_parameters=True,  # query errors reach the logs, and values can be personal or secret
+    )
     redis = Redis.from_url(settings.redis_url.get_secret_value())
     try:
         yield engine, redis

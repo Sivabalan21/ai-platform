@@ -40,9 +40,9 @@ async def app(app_url: str, two_orgs: None, settings: Settings) -> AsyncIterator
             raise HTTPException(409)
 
     @app.patch("/members")
-    async def set_unknown_role(session: TenantSession) -> None:
+    async def set_unknown_user(session: TenantSession) -> None:
         for member in await session.scalars(select(Membership)):
-            member.role = "unknown"
+            member.user_id = uuid4()
         await session.flush()
 
     @app.get("/keep-session")
@@ -106,16 +106,16 @@ async def test_commits_on_success_and_rolls_back_on_error(
 
 
 @pytest.fixture
-def role_checked_at_commit(migrated_database: str) -> None:
+def user_checked_at_commit(migrated_database: str) -> None:
     """Delay one check until commit, so that the commit itself can fail."""
     run_sql(
         migrated_database,
-        "ALTER TABLE memberships ALTER CONSTRAINT fk_memberships_role_roles "
+        "ALTER TABLE memberships ALTER CONSTRAINT fk_memberships_user_id_users "
         "DEFERRABLE INITIALLY DEFERRED",
     )
 
 
-@pytest.mark.usefixtures("membership_writes", "role_checked_at_commit")
+@pytest.mark.usefixtures("membership_writes", "user_checked_at_commit")
 async def test_failed_commit_is_not_reported_as_success(app: FastAPI, client: AsyncClient) -> None:
     log_in(app, ORG_A)
 

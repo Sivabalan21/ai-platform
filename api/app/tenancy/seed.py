@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from app.core.config import AdminSettings
-from app.tenancy.models import Membership, Organization, User
+from app.tenancy.models import Membership, Organization, Role, User
 
 ORGANIZATIONS = {"acme-a": "Acme A", "acme-b": "Acme B"}
 
@@ -59,17 +59,19 @@ async def seed(connection: AsyncConnection) -> None:
         .on_conflict_do_nothing(index_elements=["email"])
     )
 
-    # The database generates the ids, so look them up before linking users to organizations.
+    # The database generates the ids, so look them up before linking them together.
     org_rows = await connection.execute(select(Organization.slug, Organization.id))
     org_ids = {slug: org_id for slug, org_id in org_rows}
     user_rows = await connection.execute(select(User.email, User.id).where(User.email.in_(USERS)))
     user_ids = {email: user_id for email, user_id in user_rows}
+    role_rows = await connection.execute(select(Role.name, Role.id).where(Role.org_id.is_(None)))
+    role_ids = {name: role_id for name, role_id in role_rows}
 
     await connection.execute(
         insert(Membership)
         .values(
             [
-                {"org_id": org_ids[slug], "user_id": user_ids[email], "role": role}
+                {"org_id": org_ids[slug], "user_id": user_ids[email], "role_id": role_ids[role]}
                 for (slug, role), emails in MEMBERS.items()
                 for email in emails
             ]

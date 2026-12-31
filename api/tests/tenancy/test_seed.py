@@ -8,7 +8,8 @@ from app.tenancy import seed
 from tests.tenancy.helpers import run_sql
 
 MEMBERS_OF = (
-    "SELECT u.name || ' ' || m.role FROM memberships m JOIN users u ON u.id = m.user_id "
+    "SELECT u.name || ' ' || r.name FROM memberships m JOIN users u ON u.id = m.user_id "
+    "JOIN roles r ON r.id = m.role_id "
     "JOIN organizations o ON o.id = m.org_id WHERE o.slug = '{slug}'"
 )
 ROLES = {"admin", "engineer", "pm", "analyst", "viewer"}

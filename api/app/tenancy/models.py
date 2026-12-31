@@ -1,13 +1,13 @@
 """Tenancy tables.
 
 An organization is a tenant. A membership links one user to one organization with one role.
-Roles and permissions are shared by all tenants and are identified by name.
+Built-in roles and the list of permissions are shared by all tenants. A custom role belongs to one.
 """
 
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -36,9 +36,14 @@ class User(Base):
 
 
 class Role(Base):
-    __tablename__ = "roles"
+    """A built-in role has no org_id and every organization can use it."""
 
-    name: Mapped[str] = mapped_column(primary_key=True)
+    __tablename__ = "roles"
+    __table_args__ = (UniqueConstraint("org_id", "name", postgresql_nulls_not_distinct=True),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    org_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    name: Mapped[str]
 
 
 class Permission(Base):
@@ -50,8 +55,8 @@ class Permission(Base):
 class RolePermission(Base):
     __tablename__ = "role_permissions"
 
-    role: Mapped[str] = mapped_column(
-        ForeignKey("roles.name", ondelete="CASCADE"), primary_key=True
+    role_id: Mapped[UUID] = mapped_column(
+        ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True
     )
     permission: Mapped[str] = mapped_column(
         ForeignKey("permissions.name", ondelete="CASCADE"), primary_key=True
@@ -70,5 +75,6 @@ class Membership(Base):
     org_id: Mapped[UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True, index=True
     )
-    role: Mapped[str] = mapped_column(ForeignKey("roles.name"))
+    # A database trigger rejects a role that belongs to another organization.
+    role_id: Mapped[UUID] = mapped_column(ForeignKey("roles.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
