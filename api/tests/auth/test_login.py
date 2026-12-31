@@ -160,3 +160,42 @@ async def test_unknown_field_is_refused_by_name(client: AsyncClient, path: str) 
     assert response.status_code == 422
     errors = {(error["loc"][-1], error["type"]) for error in response.json()["detail"]}
     assert ("organisation_id", "extra_forbidden") in errors
+
+
+@pytest.mark.parametrize(
+    "email", ["jose\u0301@example.com", "asha@xn--bcher-kva.example", "Asha <asha@example.com>"]
+)
+async def test_can_log_in_with_the_email_typed_at_signup(client: AsyncClient, email: str) -> None:
+    """Signup rewrites these before storing them, so login must do the same."""
+    account = {"email": email, "password": WRONG}
+    created = await client.post(
+        "/auth/signup", json={"organization_name": "Acme", "name": "Asha", **account}
+    )
+    assert created.status_code == 201, created.text
+
+    assert (await client.post("/auth/login", json=account)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("path", "field"),
+    [
+        ("/auth/signup", "password"),
+        ("/auth/login", "password"),
+        ("/auth/refresh", "refresh_token"),
+        ("/auth/logout", "refresh_token"),
+        ("/auth/accept-invite", "token"),
+        ("/auth/accept-invite", "password"),
+    ],
+)
+async def test_text_that_cannot_be_encoded_is_refused(
+    client: AsyncClient, path: str, field: str
+) -> None:
+    broken = "\\ud800" * 12  # half of a character pair, valid in JSON but not in UTF-8
+    response = await client.post(
+        path,
+        content=f'{{"{field}": "{broken}"}}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert ["body", field] in [error["loc"] for error in response.json()["detail"]]

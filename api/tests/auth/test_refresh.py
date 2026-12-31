@@ -5,11 +5,14 @@ import logging
 
 import jwt
 import pytest
+from fastapi import FastAPI
 from httpx import AsyncClient, Response
 
+from app.auth.refresh import rotate
+from app.auth.tokens import hash_token
 from app.core.config import Settings
 from app.tenancy.seed import PASSWORD
-from tests.tenancy.helpers import Tenants, query
+from tests.tenancy.helpers import Tenants, query, wait_until_blocked
 
 
 async def log_in(client: AsyncClient) -> str:
@@ -73,6 +76,22 @@ async def test_simultaneous_use_of_one_token_succeeds_once_and_ends_the_login(
     assert sorted(response.status_code for response in responses) == [200, 401, 401, 401]
     [winner] = [response for response in responses if response.status_code == 200]
     assert (await refresh(client, winner.json()["refresh_token"])).status_code == 401
+
+
+async def test_second_request_waits_for_the_first_and_then_sees_the_token_as_used(
+    tenants: Tenants, app: FastAPI, client: AsyncClient, settings: Settings
+) -> None:
+    """Fails every time if the row lock is removed, unlike the test above."""
+    token = await log_in(client)
+
+    async with app.state.engine.begin() as connection:
+        first = await rotate(connection, settings.secret_key, hash_token(token))
+        second = asyncio.create_task(refresh(client, token))
+        await wait_until_blocked(tenants.admin_url)
+
+    assert first is not None
+    assert (await second).status_code == 401
+    assert (await refresh(client, first.refresh_token)).status_code == 401
 
 
 async def test_refreshing_does_not_extend_the_login(tenants: Tenants, client: AsyncClient) -> None:

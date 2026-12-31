@@ -1,14 +1,21 @@
 """Routes for accounts and login."""
 
-from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.auth.context import AuthDep
-from app.auth.fields import AnyPassword, Email, Name, NewPassword, RequestBody
+from app.auth.fields import (
+    AnyPassword,
+    Email,
+    LoginEmail,
+    Name,
+    NewPassword,
+    RequestBody,
+    SecretToken,
+)
 from app.auth.login import (
     ChooseOrganizationError,
     InvalidLoginError,
@@ -63,12 +70,7 @@ async def signup(body: SignupRequest, engine: EngineDep) -> SignupResponse:
 class LoginRequest(RequestBody):
     """Looser than signup on purpose: a wrong format is just a login that fails."""
 
-    email: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True, to_lower=True, max_length=320, pattern=r"^[^\x00-\x1f\x7f]+$"
-        ),
-    ]
+    email: LoginEmail
     password: AnyPassword
     organization_id: UUID | None = None  # needed only by people in several organizations
 
@@ -126,7 +128,7 @@ async def login(
 
 
 class RefreshTokenRequest(RequestBody):
-    refresh_token: Annotated[SecretStr, Field(max_length=200)]
+    refresh_token: SecretToken
 
 
 @router.post("/refresh")

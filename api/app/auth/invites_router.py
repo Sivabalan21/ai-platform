@@ -2,14 +2,13 @@
 
 import logging
 from datetime import datetime
-from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel
 
 from app.auth.context import AuthDep
-from app.auth.fields import MIN_PASSWORD_LENGTH, AnyPassword, Email, Name, RequestBody
+from app.auth.fields import MIN_PASSWORD_LENGTH, AnyPassword, Email, Name, RequestBody, SecretToken
 from app.auth.invites import (
     AlreadyMemberError,
     InvalidInviteError,
@@ -75,7 +74,7 @@ async def invite(
 
 
 class AcceptInviteRequest(RequestBody):
-    token: Annotated[SecretStr, Field(max_length=200)]
+    token: SecretToken
     password: AnyPassword  # a new one, or the current one of an existing account
     name: Name | None = None  # needed only for a new account
 

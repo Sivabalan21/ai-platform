@@ -8,9 +8,20 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
 from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.auth.invites import ACCEPT_INVITE
+from app.auth.tokens import hash_token
 from tests.auth.conftest import LogInAs
-from tests.tenancy.helpers import ORG_A, ORG_B, Tenants, query, run_as_app, run_sql
+from tests.tenancy.helpers import (
+    ORG_A,
+    ORG_B,
+    Tenants,
+    query,
+    run_as_app,
+    run_sql,
+    wait_until_blocked,
+)
 
 NEW = "nina@example.com"
 NEW_PASSWORD = "a long test phrase"  # noqa: S105  # pragma: allowlist secret
@@ -119,6 +130,56 @@ async def test_invite_cannot_take_over_an_existing_account(
     assert len(login.json()["detail"]["organizations"]) == 2
 
 
+async def start_accepting(
+    connection: AsyncConnection, admin_url: str, token: str, email: str
+) -> None:
+    """Accept for an existing account, without committing yet."""
+    [user_id] = await query(admin_url, f"SELECT id FROM users WHERE email = '{email}'")  # noqa: S608
+    values = {"user_id": user_id, "user_name": None, "password_hash": None}
+    accepted = await connection.scalar(ACCEPT_INVITE, {"token_hash": hash_token(token), **values})
+    assert accepted is not None
+
+
+async def test_second_acceptance_waits_and_then_finds_the_invite_used(
+    tenants: Tenants,
+    app: FastAPI,
+    client: AsyncClient,
+    log_in_as: LogInAs,
+    caplog: pytest.LogCaptureFixture,
+    outsider: str,
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog, outsider)
+
+    async with app.state.engine.begin() as connection:
+        await start_accepting(connection, tenants.admin_url, token, outsider)
+        second = asyncio.create_task(accept(client, token, password=NEW_PASSWORD))
+        await wait_until_blocked(tenants.admin_url)
+
+    assert (await second).status_code == 400
+
+
+async def test_inviting_somebody_who_is_just_accepting_leaves_no_open_invite(
+    tenants: Tenants,
+    app: FastAPI,
+    client: AsyncClient,
+    log_in_as: LogInAs,
+    caplog: pytest.LogCaptureFixture,
+    outsider: str,
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog, outsider)
+
+    async with app.state.engine.begin() as connection:
+        await start_accepting(connection, tenants.admin_url, token, outsider)
+        again = asyncio.create_task(invite(client, outsider))
+        await wait_until_blocked(tenants.admin_url)
+
+    assert (await again).status_code == 409
+    open_invites = "SELECT count(*) FROM invites WHERE accepted_at IS NULL"
+    assert await query(tenants.admin_url, open_invites) == [0]
+
+
 async def test_inviting_again_replaces_the_link_and_the_role(
     tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -139,6 +200,16 @@ async def test_inviting_again_replaces_the_link_and_the_role(
             "DELETE FROM memberships m USING users u "
             "WHERE u.id = m.user_id AND u.email = 'asha@acme-a.test'",
             id="inviter was removed",
+        ),
+        pytest.param(
+            "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = 'viewer')",
+            id="inviter was demoted",
+        ),
+        pytest.param(
+            # Still allowed to invite, but no longer to give the engineer role.
+            "DELETE FROM role_permissions p USING roles r "
+            "WHERE r.id = p.role_id AND r.name = 'admin' AND p.permission = 'projects:write'",
+            id="inviter lost a permission of the role",
         ),
     ],
 )

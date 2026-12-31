@@ -1,4 +1,8 @@
-"""Store password hashes and let the API create an organization with its first admin."""
+"""Store password hashes and let the API create an organization with its first admin.
+
+Users created before this migration have no password and cannot log in. Only sample data was
+affected, and `make seed` gives those users one.
+"""
 
 from alembic import op
 

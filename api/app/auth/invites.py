@@ -75,15 +75,19 @@ async def find_role_to_give(session: AsyncSession, giver_id: UUID, role_name: st
     return role_id
 
 
+async def refuse_member(session: AsyncSession, email: str) -> None:
+    """Row-level security shows only our own members, so this never reveals that somebody has an
+    account in another organization."""
+    if await session.scalar(select(User.id).where(User.email == email)) is not None:
+        raise AlreadyMemberError
+
+
 async def create_invite(
     session: AsyncSession, auth: AuthContext, *, email: str, role_name: str
 ) -> NewInvite:
     """Store an invite and return its secret. An open invite for the same email is replaced."""
     role_id = await find_role_to_give(session, auth.user_id, role_name)
-    # Row-level security shows only our own members, so this never reveals that somebody has an
-    # account in another organization.
-    if await session.scalar(select(User.id).where(User.email == email)) is not None:
-        raise AlreadyMemberError
+    await refuse_member(session, email)
 
     token = secrets.token_urlsafe(32)
     expires_at = datetime.now(UTC) + INVITE_LIFETIME
@@ -104,6 +108,8 @@ async def create_invite(
         .returning(Invite.id)
     )
     assert invite_id is not None  # noqa: S101  (the statement always returns its row)
+    # Look again: the person may have accepted an earlier invite while this one was being saved.
+    await refuse_member(session, email)
     return NewInvite(id=invite_id, expires_at=expires_at, token=token)
 
 
