@@ -18,6 +18,7 @@ TABLES = {
     "refresh_token_families",
     "refresh_tokens",
     "invites",
+    "join_links",
 }
 
 

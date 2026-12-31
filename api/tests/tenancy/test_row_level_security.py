@@ -56,6 +56,9 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
         "invites DELETE",
         "invites INSERT",
         "invites UPDATE",  # everything except accepted_at, email and org_id
+        "join_links DELETE",
+        "join_links INSERT",
+        "join_links UPDATE",
         "memberships DELETE",
         "memberships UPDATE",  # role_id only
         "refresh_token_families INSERT",
