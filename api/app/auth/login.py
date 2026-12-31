@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.passwords import hash_password, verify_password
-from app.auth.tokens import create_access_token, start_token_family
+from app.auth.tokens import TokenPair, create_access_token, start_token_family
 from app.tenancy.current_org import set_current_org
 
 FIND_LOGIN = text("SELECT user_id, password_hash FROM find_login(:email)")
@@ -19,13 +19,6 @@ LIST_ORGANIZATIONS = text("SELECT org_id, name FROM list_user_organizations(:use
 class OrganizationChoice:
     id: UUID
     name: str
-
-
-@dataclass(frozen=True)
-class TokenPair:
-    access_token: str
-    refresh_token: str
-    org_id: UUID
 
 
 class InvalidLoginError(Exception):

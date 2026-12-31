@@ -47,3 +47,17 @@ def test_policy_hides_other_orgs_even_with_full_grants(
 def test_cannot_add_a_login_to_another_org(app_url: str, statement: str) -> None:
     with pytest.raises(ProgrammingError, match="row-level security"):
         run_as_app(app_url, ORG_B, statement)
+
+
+@pytest.mark.usefixtures("login_in_org_a")
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE refresh_token_families SET expires_at = now() + interval '10 years'",
+        "UPDATE refresh_token_families SET user_id = gen_random_uuid()",
+        "UPDATE refresh_tokens SET token_hash = 'chosen by an attacker'",
+    ],
+)
+def test_app_user_cannot_extend_or_reassign_a_login(app_url: str, statement: str) -> None:
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        run_as_app(app_url, ORG_A, statement)

@@ -2,6 +2,7 @@
 
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -16,6 +17,13 @@ ALGORITHM = "HS256"
 ACCESS_TOKEN_LIFETIME = timedelta(minutes=15)
 # Counted from login. Refreshing does not extend it, so a stolen login cannot live forever.
 LOGIN_LIFETIME = timedelta(days=30)
+
+
+@dataclass(frozen=True)
+class TokenPair:
+    access_token: str
+    refresh_token: str
+    org_id: UUID
 
 
 def create_access_token(secret_key: SecretStr, *, user_id: UUID, org_id: UUID) -> str:
@@ -39,13 +47,23 @@ def hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+async def add_refresh_token(connection: AsyncConnection, *, org_id: UUID, family_id: UUID) -> str:
+    """Create the next token of a family. Only its hash is stored, so this is the only copy."""
+    token = secrets.token_urlsafe(32)
+    await connection.execute(
+        insert(RefreshToken).values(
+            token_hash=hash_refresh_token(token), org_id=org_id, family_id=family_id
+        )
+    )
+    return token
+
+
 async def start_token_family(connection: AsyncConnection, *, user_id: UUID, org_id: UUID) -> str:
-    """Record a new login and return its first refresh token, which is never stored itself.
+    """Record a new login and return its first refresh token.
 
     The transaction must already be limited to org_id.
     """
     family_id = uuid4()
-    token = secrets.token_urlsafe(32)
     await connection.execute(
         insert(RefreshTokenFamily).values(
             id=family_id,
@@ -54,9 +72,4 @@ async def start_token_family(connection: AsyncConnection, *, user_id: UUID, org_
             expires_at=datetime.now(UTC) + LOGIN_LIFETIME,
         )
     )
-    await connection.execute(
-        insert(RefreshToken).values(
-            token_hash=hash_refresh_token(token), org_id=org_id, family_id=family_id
-        )
-    )
-    return token
+    return await add_refresh_token(connection, org_id=org_id, family_id=family_id)

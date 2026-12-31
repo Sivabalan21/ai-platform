@@ -52,7 +52,12 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
         "('INSERT', 'UPDATE') AND has_any_column_privilege('app_user', oid, privilege)))",
     )
 
-    assert set(writable) == {"refresh_token_families INSERT", "refresh_tokens INSERT"}
+    assert set(writable) == {
+        "refresh_token_families INSERT",
+        "refresh_token_families UPDATE",  # revoked_at only
+        "refresh_tokens INSERT",
+        "refresh_tokens UPDATE",  # used_at only
+    }
 
 
 @pytest.mark.usefixtures("two_orgs", "membership_writes")

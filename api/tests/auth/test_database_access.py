@@ -6,7 +6,12 @@ from sqlalchemy.exc import ProgrammingError
 from tests.tenancy.helpers import ORG_A, run_as_app, run_sql
 
 # These skip row-level security, so adding one must be a deliberate choice. See ADR 0003.
-PRIVILEGED_FUNCTIONS = {"sign_up", "find_login", "list_user_organizations"}
+PRIVILEGED_FUNCTIONS = {
+    "sign_up",
+    "find_login",
+    "list_user_organizations",
+    "find_refresh_token_org",
+}
 IN_PUBLIC_SCHEMA = "pronamespace = 'public'::regnamespace AND prosecdef"
 
 

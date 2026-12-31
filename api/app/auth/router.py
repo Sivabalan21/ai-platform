@@ -20,8 +20,9 @@ from app.auth.login import (
     NotAMemberError,
     log_in,
 )
+from app.auth.refresh import InvalidRefreshTokenError, log_out, refresh_login
 from app.auth.signup import EmailTakenError, sign_up
-from app.auth.tokens import ACCESS_TOKEN_LIFETIME
+from app.auth.tokens import ACCESS_TOKEN_LIFETIME, TokenPair
 from app.core.dependencies import EngineDep, SettingsDep
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -100,6 +101,16 @@ class TokenResponse(BaseModel):
     organization_id: UUID
 
 
+def token_response(tokens: TokenPair, response: Response) -> TokenResponse:
+    response.headers["Cache-Control"] = "no-store"  # browsers and proxies must not keep tokens
+    return TokenResponse(
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        expires_in=int(ACCESS_TOKEN_LIFETIME.total_seconds()),
+        organization_id=tokens.org_id,
+    )
+
+
 @router.post("/login")
 async def login(
     body: LoginRequest, engine: EngineDep, settings: SettingsDep, response: Response
@@ -131,11 +142,28 @@ async def login(
             status.HTTP_409_CONFLICT,
             {"message": "Choose an organization", "organizations": organizations},
         ) from None
+    return token_response(tokens, response)
 
-    response.headers["Cache-Control"] = "no-store"  # browsers and proxies must not keep tokens
-    return TokenResponse(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
-        expires_in=int(ACCESS_TOKEN_LIFETIME.total_seconds()),
-        organization_id=tokens.org_id,
-    )
+
+class RefreshTokenRequest(RequestBody):
+    refresh_token: Annotated[SecretStr, Field(max_length=200)]
+
+
+@router.post("/refresh")
+async def refresh(
+    body: RefreshTokenRequest, engine: EngineDep, settings: SettingsDep, response: Response
+) -> TokenResponse:
+    """Swap a refresh token for a new pair. Each one works once; using it again ends the login."""
+    try:
+        tokens = await refresh_login(
+            engine, settings.secret_key, body.refresh_token.get_secret_value()
+        )
+    except InvalidRefreshTokenError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please log in again") from None
+    return token_response(tokens, response)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(body: RefreshTokenRequest, engine: EngineDep) -> None:
+    """End this login. The answer is the same for an unknown token."""
+    await log_out(engine, body.refresh_token.get_secret_value())
