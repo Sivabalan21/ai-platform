@@ -1,37 +1,13 @@
 """The role matrix, and routes that require a permission (needs `make up`)."""
 
-from collections.abc import Awaitable, Callable
-from uuid import UUID
-
 import pytest
 from httpx import AsyncClient
 
 from app.auth.permissions import load_permission_file, require_permission
-from app.auth.tokens import create_access_token
-from app.core.config import Settings
+from tests.auth.conftest import LogInAs
 from tests.tenancy.helpers import Tenants, query, run_sql
 
-type LogInAs = Callable[[str], Awaitable[None]]
-
 GIVE_ROLE = "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = '{}')"
-
-
-@pytest.fixture
-def log_in_as(tenants: Tenants, client: AsyncClient, settings: Settings) -> LogInAs:
-    """Make the client send a token for somebody with this role in acme-a."""
-
-    async def send_token_for(role: str) -> None:
-        [user_id, *_] = await query(
-            tenants.admin_url,
-            "SELECT m.user_id FROM memberships m JOIN roles r ON r.id = m.role_id "  # noqa: S608
-            f"WHERE m.org_id = '{tenants.org_a}' AND r.name = '{role}'",
-        )
-        token = create_access_token(
-            settings.secret_key, user_id=UUID(str(user_id)), org_id=tenants.org_a
-        )
-        client.headers["Authorization"] = f"Bearer {token}"
-
-    return send_token_for
 
 
 def test_file_uses_only_permissions_that_it_describes() -> None:

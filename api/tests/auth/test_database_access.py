@@ -11,6 +11,8 @@ PRIVILEGED_FUNCTIONS = {
     "find_login",
     "list_user_organizations",
     "find_refresh_token_org",
+    "find_invite_email",
+    "accept_invite",
 }
 IN_PUBLIC_SCHEMA = "pronamespace = 'public'::regnamespace AND prosecdef"
 

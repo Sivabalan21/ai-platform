@@ -4,18 +4,11 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    ConfigDict,
-    EmailStr,
-    Field,
-    SecretStr,
-    StringConstraints,
-)
+from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from sqlalchemy import select
 
 from app.auth.context import AuthDep
+from app.auth.fields import AnyPassword, Email, Name, NewPassword, RequestBody
 from app.auth.login import (
     ChooseOrganizationError,
     InvalidLoginError,
@@ -30,23 +23,6 @@ from app.tenancy.dependencies import TenantSession
 from app.tenancy.models import Membership, Organization, Role, User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-# No control characters: Postgres cannot store a zero byte, and names appear in logs and emails.
-Name = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$"
-    ),
-]
-Email = Annotated[EmailStr, AfterValidator(str.lower)]
-# The upper limit stops very long passwords from being used to keep the server busy.
-NewPassword = Annotated[SecretStr, Field(min_length=12, max_length=128)]
-
-
-class RequestBody(BaseModel):
-    """Refuses unknown fields, so a misspelled one is an error instead of being ignored."""
-
-    model_config = ConfigDict(extra="forbid")
 
 
 class SignupRequest(RequestBody):
@@ -93,7 +69,7 @@ class LoginRequest(RequestBody):
             strip_whitespace=True, to_lower=True, max_length=320, pattern=r"^[^\x00-\x1f\x7f]+$"
         ),
     ]
-    password: Annotated[SecretStr, Field(max_length=128)]
+    password: AnyPassword
     organization_id: UUID | None = None  # needed only by people in several organizations
 
 

@@ -8,7 +8,7 @@ from httpx import AsyncClient, Response
 from pydantic import SecretStr
 
 from app.auth import login as login_module
-from app.auth.tokens import hash_refresh_token
+from app.auth.tokens import hash_token
 from app.core.config import Settings
 from app.tenancy.seed import PASSWORD
 from tests.tenancy.helpers import Tenants, query
@@ -50,7 +50,7 @@ async def test_refresh_token_is_stored_only_as_a_hash(
         "SELECT t::text || f::text FROM refresh_tokens t "
         "JOIN refresh_token_families f ON f.id = t.family_id",
     )
-    assert hash_refresh_token(token) in row
+    assert hash_token(token) in row
     assert token not in row
     [expires_at] = await query(tenants.admin_url, "SELECT expires_at FROM refresh_token_families")
     remaining = datetime.fromisoformat(str(expires_at)) - datetime.now(UTC)

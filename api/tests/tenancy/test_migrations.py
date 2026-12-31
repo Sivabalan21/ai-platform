@@ -17,6 +17,7 @@ TABLES = {
     "user_credentials",
     "refresh_token_families",
     "refresh_tokens",
+    "invites",
 }
 
 

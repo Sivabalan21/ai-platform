@@ -14,7 +14,7 @@ from app.auth.tokens import (
     TokenPair,
     add_refresh_token,
     create_access_token,
-    hash_refresh_token,
+    hash_token,
 )
 from app.tenancy.current_org import set_current_org
 
@@ -100,7 +100,7 @@ async def rotate(
 
 async def refresh_login(engine: AsyncEngine, secret_key: SecretStr, token: str) -> TokenPair:
     async with engine.begin() as connection:
-        tokens = await rotate(connection, secret_key, hash_refresh_token(token))
+        tokens = await rotate(connection, secret_key, hash_token(token))
     if tokens is None:  # raised only now, after the transaction has committed
         raise InvalidRefreshTokenError
     return tokens
@@ -108,7 +108,7 @@ async def refresh_login(engine: AsyncEngine, secret_key: SecretStr, token: str) 
 
 async def log_out(engine: AsyncEngine, token: str) -> None:
     """End the login that the token belongs to. An unknown token is not an error."""
-    token_hash = hash_refresh_token(token)
+    token_hash = hash_token(token)
     async with engine.begin() as connection:
         if await enter_token_org(connection, token_hash) is None:
             return

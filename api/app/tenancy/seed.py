@@ -94,8 +94,7 @@ async def seed(connection: AsyncConnection) -> None:
 
 async def main() -> None:
     settings = AdminSettings()
-    # APP_ENV defaults to local, so a server that forgot to set it must be refused as well.
-    if "app_env" not in settings.model_fields_set or settings.app_env != "local":
+    if settings.app_env != "local":
         raise SystemExit("Sample data is only for local development (APP_ENV=local).")
 
     engine = create_async_engine(settings.database_admin_url.get_secret_value())

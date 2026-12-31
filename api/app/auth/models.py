@@ -3,7 +3,16 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, Index, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -64,3 +73,29 @@ class RefreshToken(Base):
     family_id: Mapped[UUID]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Invite(Base):
+    """An offer to join one organization with one role. It works once, and only until it expires."""
+
+    __tablename__ = "invites"
+    __table_args__ = (
+        CheckConstraint("email = lower(email)", name="email_lowercase"),
+        ForeignKeyConstraint(
+            ["invited_by", "org_id"],
+            ["memberships.user_id", "memberships.org_id"],
+            ondelete="CASCADE",
+        ),
+        Index(None, "org_id", "email", unique=True, postgresql_where=text("accepted_at IS NULL")),
+        Index(None, "invited_by", "org_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    org_id: Mapped[UUID]
+    email: Mapped[str]
+    role_id: Mapped[UUID] = mapped_column(ForeignKey("roles.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(unique=True)
+    invited_by: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

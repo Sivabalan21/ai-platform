@@ -1,0 +1,269 @@
+"""Inviting people and accepting an invite (needs `make up`)."""
+
+import asyncio
+import logging
+import re
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient, Response
+from sqlalchemy.exc import ProgrammingError
+
+from tests.auth.conftest import LogInAs
+from tests.tenancy.helpers import ORG_A, ORG_B, Tenants, query, run_as_app, run_sql
+
+NEW = "nina@example.com"
+NEW_PASSWORD = "a long test phrase"  # noqa: S105  # pragma: allowlist secret
+MEMBERS = (
+    "SELECT u.email || ' ' || r.name FROM memberships m JOIN users u ON u.id = m.user_id "
+    "JOIN roles r ON r.id = m.role_id WHERE m.org_id = '{}'"
+)
+
+
+async def invite(client: AsyncClient, email: str = NEW, role: str = "engineer") -> Response:
+    return await client.post("/invites", json={"email": email, "role": role})
+
+
+async def invite_token(
+    client: AsyncClient, caplog: pytest.LogCaptureFixture, email: str = NEW, role: str = "engineer"
+) -> str:
+    """Invite somebody and read the secret from the log, like a developer does."""
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.auth.invites_router"):
+        response = await invite(client, email, role)
+    assert response.status_code == 201, response.text
+    match = re.search(r"accept-invite: (\S+)", caplog.text)
+    assert match
+    assert match[1] not in response.text  # the admin must not get it
+    return match[1]
+
+
+async def accept(client: AsyncClient, token: str, **body: str) -> Response:
+    return await client.post("/auth/accept-invite", json={"token": token, **body})
+
+
+async def test_new_person_joins_with_the_invited_role(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog, "Nina@Example.com", "analyst")
+
+    response = await accept(client, token, name="Nina", password=NEW_PASSWORD)
+
+    assert response.status_code == 200
+    assert response.json() == {"organization_id": str(tenants.org_a)}
+    assert f"{NEW} analyst" in await query(tenants.admin_url, MEMBERS.format(tenants.org_a))
+    login = await client.post("/auth/login", json={"email": NEW, "password": NEW_PASSWORD})
+    assert login.json()["organization_id"] == str(tenants.org_a)
+
+
+async def test_only_the_hash_of_the_secret_is_stored(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog)
+
+    [row] = await query(tenants.admin_url, "SELECT i::text FROM invites i")
+    assert NEW in row
+    assert token not in row
+
+
+async def test_invite_works_once_even_when_used_simultaneously(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog)
+
+    responses = await asyncio.gather(
+        *(accept(client, token, name="Nina", password=NEW_PASSWORD) for _ in range(3))
+    )
+
+    assert sorted(response.status_code for response in responses) == [200, 400, 400]
+    assert (await accept(client, token, name="N", password=NEW_PASSWORD)).status_code == 400
+
+
+@pytest.fixture
+async def outsider(tenants: Tenants, client: AsyncClient) -> str:
+    """Somebody who already has an account, in a company of their own."""
+    email = "omar@example.com"
+    account = {"email": email, "password": NEW_PASSWORD}
+    await client.post("/auth/signup", json={"organization_name": "Own", "name": "Omar", **account})
+    return email
+
+
+async def test_invite_cannot_take_over_an_existing_account(
+    tenants: Tenants,
+    client: AsyncClient,
+    log_in_as: LogInAs,
+    caplog: pytest.LogCaptureFixture,
+    outsider: str,
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog, outsider)
+    hashes = "SELECT password_hash FROM user_credentials ORDER BY user_id"
+    before = await query(tenants.admin_url, hashes)
+
+    attack = await accept(client, token, name="Omar", password="chosen by an attacker")  # noqa: S106  # pragma: allowlist secret
+
+    assert attack.status_code == 401
+    assert await query(tenants.admin_url, hashes) == before
+    assert not any(
+        outsider in member
+        for member in await query(tenants.admin_url, MEMBERS.format(tenants.org_a))
+    )
+
+    # The failed attempt did not use up the invite, and the real owner can accept it.
+    assert (await accept(client, token, password=NEW_PASSWORD)).status_code == 200
+    assert await query(tenants.admin_url, hashes) == before
+    login = await client.post("/auth/login", json={"email": outsider, "password": NEW_PASSWORD})
+    assert len(login.json()["detail"]["organizations"]) == 2
+
+
+async def test_inviting_again_replaces_the_link_and_the_role(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    first = await invite_token(client, caplog, role="admin")
+    second = await invite_token(client, caplog, role="viewer")
+
+    assert (await accept(client, first, name="Nina", password=NEW_PASSWORD)).status_code == 400
+    assert (await accept(client, second, name="Nina", password=NEW_PASSWORD)).status_code == 200
+    assert f"{NEW} viewer" in await query(tenants.admin_url, MEMBERS.format(tenants.org_a))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param("UPDATE invites SET expires_at = now()", id="expired"),
+        pytest.param(
+            "DELETE FROM memberships m USING users u "
+            "WHERE u.id = m.user_id AND u.email = 'asha@acme-a.test'",
+            id="inviter was removed",
+        ),
+    ],
+)
+async def test_invite_that_is_no_longer_valid(
+    tenants: Tenants,
+    client: AsyncClient,
+    log_in_as: LogInAs,
+    caplog: pytest.LogCaptureFixture,
+    change: str,
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog)
+    await query(tenants.admin_url, change)
+
+    assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"password": NEW_PASSWORD}, {"name": "Nina", "password": "short"}],  # pragma: allowlist secret
+)
+async def test_new_account_needs_a_name_and_a_long_password(
+    tenants: Tenants,
+    client: AsyncClient,
+    log_in_as: LogInAs,
+    caplog: pytest.LogCaptureFixture,
+    body: dict[str, str],
+) -> None:
+    await log_in_as("admin")
+    token = await invite_token(client, caplog)
+
+    assert (await accept(client, token, **body)).status_code == 422
+    assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 200
+
+
+@pytest.mark.parametrize("role", ["engineer", "pm", "analyst", "viewer"])
+async def test_only_admins_can_invite(client: AsyncClient, log_in_as: LogInAs, role: str) -> None:
+    await log_in_as(role)
+
+    assert (await invite(client)).status_code == 403
+
+
+async def test_nobody_can_give_a_role_stronger_than_their_own(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
+) -> None:
+    await log_in_as("viewer")
+    await query(
+        tenants.admin_url,
+        f"INSERT INTO roles (org_id, name) VALUES ('{tenants.org_a}', 'Coordinator')",  # noqa: S608
+        "INSERT INTO role_permissions SELECT r.id, p.name FROM roles r, permissions p "
+        "WHERE r.name = 'Coordinator' "
+        "AND p.name IN ('members:invite', 'projects:read', 'documents:read')",
+        "UPDATE memberships SET role_id = (SELECT id FROM roles WHERE name = 'Coordinator') "  # noqa: S608
+        f"WHERE org_id = '{tenants.org_a}'",
+    )
+
+    assert (await invite(client, role="admin")).status_code == 403
+    assert (await invite(client, role="engineer")).status_code == 403
+    assert (await invite(client, role="viewer")).status_code == 201
+
+
+async def test_refuses_members_and_unknown_roles(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    await query(
+        tenants.admin_url,
+        f"INSERT INTO roles (org_id, name) VALUES ('{tenants.org_b}', 'Legal')",  # noqa: S608
+    )
+    token = await invite_token(client, caplog)
+    await accept(client, token, name="Nina", password=NEW_PASSWORD)
+
+    assert (await invite(client, NEW)).status_code == 409
+    assert (await invite(client, "x@example.com", role="owner")).status_code == 422
+    assert (await invite(client, "x@example.com", role="Legal")).status_code == 422  # not ours
+
+
+async def test_does_not_reveal_accounts_in_other_companies(
+    client: AsyncClient, log_in_as: LogInAs, outsider: str
+) -> None:
+    await log_in_as("admin")
+
+    known = await invite(client, outsider)
+    unknown = await invite(client, NEW)
+
+    assert known.status_code == unknown.status_code == 201
+    assert known.json().keys() == unknown.json().keys()
+
+
+async def test_outside_local_development_no_secret_is_logged(
+    app: FastAPI, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+) -> None:
+    await log_in_as("admin")
+    app.state.settings = app.state.settings.model_copy(update={"app_env": "production"})
+
+    with caplog.at_level(logging.INFO):
+        response = await invite(client)
+
+    assert response.status_code == 503
+    assert "accept-invite" not in caplog.text
+
+
+@pytest.fixture
+def invite_in_org_a(migrated_database: str, two_orgs: None) -> None:
+    run_sql(
+        migrated_database,
+        "INSERT INTO invites (org_id, email, role_id, token_hash, invited_by, expires_at) "  # noqa: S608
+        f"SELECT '{ORG_A}', 'x@example.com', r.id, 'hash', u.id, now() + interval '1 day' "
+        "FROM users u, roles r WHERE r.name = 'viewer'",
+        "GRANT DELETE ON invites TO app_user",
+    )
+
+
+@pytest.mark.usefixtures("invite_in_org_a")
+def test_invites_are_isolated_between_tenants(app_url: str) -> None:
+    count = "SELECT count(*) FROM invites"
+
+    assert run_as_app(app_url, ORG_B, count) == [0]
+    assert run_as_app(app_url, None, count) == [0]
+    assert run_as_app(app_url, ORG_B, "DELETE FROM invites RETURNING id") == []
+    assert run_as_app(app_url, ORG_A, count) == [1]
+
+
+@pytest.mark.usefixtures("invite_in_org_a")
+@pytest.mark.parametrize("column", ["accepted_at = NULL", "email = 'y@example.com'"])
+def test_app_user_cannot_reopen_or_redirect_an_invite(app_url: str, column: str) -> None:
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        run_as_app(app_url, ORG_A, f"UPDATE invites SET {column}")  # noqa: S608

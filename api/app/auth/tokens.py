@@ -41,9 +41,11 @@ def create_access_token(secret_key: SecretStr, *, user_id: UUID, org_id: UUID) -
     return jwt.encode(claims, secret_key.get_secret_value(), algorithm=ALGORITHM)
 
 
-def hash_refresh_token(token: str) -> str:
-    """SHA-256 is enough here. Passwords need slow argon2 because people choose guessable ones,
-    but nobody can guess 32 random bytes."""
+def hash_token(token: str) -> str:
+    """For refresh and invite tokens. SHA-256 is enough: nobody can guess 32 random bytes.
+
+    Passwords need slow argon2 instead, because people choose guessable ones.
+    """
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -52,7 +54,7 @@ async def add_refresh_token(connection: AsyncConnection, *, org_id: UUID, family
     token = secrets.token_urlsafe(32)
     await connection.execute(
         insert(RefreshToken).values(
-            token_hash=hash_refresh_token(token), org_id=org_id, family_id=family_id
+            token_hash=hash_token(token), org_id=org_id, family_id=family_id
         )
     )
     return token
