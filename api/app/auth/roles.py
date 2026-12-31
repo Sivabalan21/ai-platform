@@ -179,12 +179,10 @@ async def change_role(
 
 
 async def delete_role(session: AsyncSession, auth: AuthContext, role_id: UUID) -> None:
+    # While we hold this lock nobody can be given the role, so the check below stays true.
     await lock_editable_role(session, auth, role_id)
     member = select(Membership.user_id).where(Membership.role_id == role_id).limit(1)
     invite = select(Invite.id).where(Invite.role_id == role_id, Invite.accepted_at.is_(None))
     if await session.scalar(member) or await session.scalar(invite.limit(1)):
         raise RoleInUseError
-    try:
-        await session.execute(delete(Role).where(Role.id == role_id))
-    except IntegrityError:  # given to somebody since the check above
-        raise RoleInUseError from None
+    await session.execute(delete(Role).where(Role.id == role_id))

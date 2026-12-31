@@ -8,12 +8,13 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
-from app.auth.context import AuthDep
+from app.auth.context import AuthDep, not_authenticated
 from app.auth.fields import MIN_PASSWORD_LENGTH, AnyPassword, Email, Name, RequestBody, SecretToken
 from app.auth.invites import (
     AlreadyMemberError,
     InvalidInviteError,
     InviteNotFoundError,
+    InviterRemovedError,
     NewAccountDetailsError,
     WrongPasswordError,
     accept_invite,
@@ -65,6 +66,8 @@ async def invite(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "This role can do more than your own"
         ) from None
+    except InviterRemovedError:
+        raise not_authenticated() from None
     except AlreadyMemberError:
         raise HTTPException(status.HTTP_409_CONFLICT, "This person is already a member") from None
 

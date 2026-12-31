@@ -1,7 +1,21 @@
-"""Base class for all database models."""
+"""Base class for all database models, and the errors we expect from Postgres."""
 
 from sqlalchemy import MetaData
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase
+
+# Postgres error codes. Overlapping requests can cause these even after a check has passed.
+FOREIGN_KEY_VIOLATION = "23503"
+CHECK_VIOLATION = "23514"
+
+
+def error_code(error: IntegrityError) -> str | None:
+    return getattr(error.orig, "sqlstate", None)
+
+
+def violated_constraint(error: IntegrityError) -> str | None:
+    """Name of the constraint. The driver's own error, which has it, is the cause of orig."""
+    return getattr(getattr(error.orig, "__cause__", None), "constraint_name", None)
 
 
 class Base(DeclarativeBase):

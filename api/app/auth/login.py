@@ -5,10 +5,12 @@ from uuid import UUID
 
 from pydantic import SecretStr
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.passwords import hash_password, verify_password
 from app.auth.tokens import TokenPair, create_access_token, start_token_family
+from app.core.database import FOREIGN_KEY_VIOLATION, error_code
 from app.tenancy.current_org import set_current_org
 
 FIND_LOGIN = text("SELECT user_id, password_hash FROM find_login(:email)")
@@ -78,7 +80,12 @@ async def log_in(
 
         # From here the tenant is known, so normal row-level security applies.
         await set_current_org(connection, chosen)
-        refresh_token = await start_token_family(connection, user_id=user_id, org_id=chosen)
+        try:
+            refresh_token = await start_token_family(connection, user_id=user_id, org_id=chosen)
+        except IntegrityError as error:
+            if error_code(error) == FOREIGN_KEY_VIOLATION:  # removed a moment ago
+                raise NotAMemberError from None
+            raise
     return TokenPair(
         access_token=create_access_token(secret_key, user_id=user_id, org_id=chosen),
         refresh_token=refresh_token,

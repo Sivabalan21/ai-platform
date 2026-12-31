@@ -9,10 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import AuthContext
 from app.auth.models import Invite
-from app.auth.roles import find_role_to_give, permissions_of_member, refuse_stronger
+from app.auth.roles import (
+    UnknownRoleError,
+    find_role_to_give,
+    permissions_of_member,
+    refuse_stronger,
+)
+from app.core.database import CHECK_VIOLATION, FOREIGN_KEY_VIOLATION, error_code
 from app.tenancy.models import Membership, User
-
-CHECK_VIOLATION = "23514"  # the Postgres error code that the keep_an_admin trigger uses
 
 
 class MemberNotFoundError(Exception):
@@ -21,10 +25,6 @@ class MemberNotFoundError(Exception):
 
 class LastAdminError(Exception):
     """The organization would have no admin left."""
-
-
-def is_last_admin_error(error: IntegrityError) -> bool:
-    return getattr(error.orig, "sqlstate", None) == CHECK_VIOLATION
 
 
 async def lock_weaker_member(session: AsyncSession, auth: AuthContext, user_id: UUID) -> None:
@@ -51,8 +51,10 @@ async def change_member_role(
             update(Membership).where(Membership.user_id == user_id).values(role_id=role_id)
         )
     except IntegrityError as error:
-        if is_last_admin_error(error):
+        if error_code(error) == CHECK_VIOLATION:  # from the keep_an_admin trigger
             raise LastAdminError from None
+        if error_code(error) == FOREIGN_KEY_VIOLATION:  # the role was deleted a moment ago
+            raise UnknownRoleError from None
         raise
 
 
@@ -68,6 +70,6 @@ async def remove_member(session: AsyncSession, auth: AuthContext, user_id: UUID)
     try:
         await session.execute(delete(Membership).where(Membership.user_id == user_id))
     except IntegrityError as error:
-        if is_last_admin_error(error):
+        if error_code(error) == CHECK_VIOLATION:  # from the keep_an_admin trigger
             raise LastAdminError from None
         raise

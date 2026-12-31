@@ -48,7 +48,8 @@ no longer leaks data. The rules that make it safe:
 - Not a defense against SQL injection: anyone who can run their own SQL as `app_user` can change `app.current_org`.
   Queries must use bound parameters, and generated SQL must never run as `app_user`.
 - Watch: the `memberships` policy checks the organization, not the user, so code that adds or edits members must verify
-  that the person was invited. `app_user` can only read the table until that code exists.
+  that the person was invited. `app_user` can change a role and remove a member, but only the functions in ADR 0003
+  can add one.
 - Watch: query time as tables grow, and vector search. Postgres may apply the tenant filter after the approximate index
   search, which can return too few results for small tenants.
 - Revisit for a customer that is very large, or whose contract or regulator requires separate storage, encryption keys
@@ -59,6 +60,6 @@ no longer leaks data. The rules that make it safe:
 - `api/tests/tenancy/test_isolation.py`: queries without a tenant filter return only the current tenant's rows.
 - `api/tests/tenancy/test_dependencies.py`: the tenant does not carry over on a reused connection.
 - `api/tests/tenancy/test_row_level_security.py`: every tenant table has forced RLS, no tenant means no rows,
-  `app_user` has no write grants, and rows cannot be added to or moved into another organization.
+  `app_user` has only the listed write grants, and rows cannot be added to or moved into another organization.
 
 Performance has not been measured yet.

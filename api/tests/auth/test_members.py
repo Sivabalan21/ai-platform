@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.tenancy.current_org import set_current_org
 from app.tenancy.seed import PASSWORD
@@ -204,3 +205,9 @@ async def test_deleting_a_whole_organization_is_still_possible(tenants: Tenants)
     assert await query(tenants.admin_url, "SELECT DISTINCT org_id FROM memberships") == [
         tenants.org_b
     ]
+
+
+async def test_last_admins_account_cannot_be_deleted(tenants: Tenants) -> None:
+    """Hana is an admin too, but of the other company. The admin login sees both."""
+    with pytest.raises(IntegrityError, match="at least one admin"):
+        await query(tenants.admin_url, "DELETE FROM users WHERE name = 'Asha'")
