@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -37,10 +37,13 @@ class Settings(BaseSettings):
 
     model_config = MODEL_CONFIG
 
-    app_env: str = "local"
+    # "local" allows sample data and invite secrets in the log, so it must be set on purpose.
+    app_env: str = "production"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     database_url: SecretStr
     redis_url: SecretStr
+    # Signs access tokens. Anyone who knows it can log in as any user of any organization.
+    secret_key: SecretStr = Field(min_length=32)
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -59,7 +62,7 @@ class AdminSettings(BaseSettings):
 
     model_config = MODEL_CONFIG
 
-    app_env: str = "local"
+    app_env: str = "production"
     database_admin_url: SecretStr
 
     @field_validator("database_admin_url")

@@ -49,3 +49,22 @@ def run_as_app(url: str, org_id: UUID | None, statement: str) -> list[str]:
             return list(result.scalars()) if result.returns_rows else []
 
     return asyncio.run(run())
+
+
+async def query(url: str, *statements: str) -> list[str]:
+    """run_sql starts its own event loop, so an async test must call it from a thread."""
+    return await asyncio.to_thread(run_sql, url, *statements)
+
+
+async def wait_until_blocked(admin_url: str) -> None:
+    """Return once another connection to this database is waiting for a lock.
+
+    Requests that are only sent together may still run one after the other. This proves an overlap.
+    """
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    async with asyncio.timeout(10):
+        while await query(admin_url, waiting) == [0]:  # noqa: ASYNC110  (only Postgres knows)
+            await asyncio.sleep(0.02)

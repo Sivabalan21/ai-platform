@@ -8,6 +8,7 @@ from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.auth import models as auth_models  # noqa: F401  (importing registers the tables)
 from app.core.config import AdminSettings
 from app.core.database import Base
 from app.tenancy import models  # noqa: F401  (importing registers the tables on Base)

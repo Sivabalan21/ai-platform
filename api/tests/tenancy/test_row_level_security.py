@@ -6,7 +6,7 @@ from sqlalchemy.exc import ProgrammingError
 from tests.tenancy.helpers import ORG_A, ORG_B, run_as_app, run_sql
 
 # Tables with no tenant data. Any other table must have row-level security.
-SHARED_TABLES = {"alembic_version", "roles", "permissions", "role_permissions"}
+SHARED_TABLES = {"alembic_version", "permissions"}
 
 
 def test_every_tenant_table_has_forced_row_level_security(migrated_database: str) -> None:
@@ -41,7 +41,7 @@ def test_cannot_move_a_member_to_another_org(app_url: str) -> None:
         run_as_app(app_url, ORG_A, move)
 
 
-def test_app_user_has_no_write_grants(migrated_database: str) -> None:
+def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> None:
     """When a feature needs to write, list its grant here, so that every new one is a choice."""
     writable = run_sql(
         migrated_database,
@@ -52,12 +52,22 @@ def test_app_user_has_no_write_grants(migrated_database: str) -> None:
         "('INSERT', 'UPDATE') AND has_any_column_privilege('app_user', oid, privilege)))",
     )
 
-    assert writable == []
+    assert set(writable) == {
+        "invites INSERT",
+        "invites UPDATE",  # everything except accepted_at, email and org_id
+        "refresh_token_families INSERT",
+        "refresh_token_families UPDATE",  # revoked_at only
+        "refresh_tokens INSERT",
+        "refresh_tokens UPDATE",  # used_at only
+    }
 
 
 @pytest.mark.usefixtures("two_orgs", "membership_writes")
 def test_cannot_add_a_member_to_another_org(app_url: str) -> None:
-    insert = f"INSERT INTO memberships SELECT id, '{ORG_B}', 'viewer' FROM users"  # noqa: S608
+    insert = (
+        "INSERT INTO memberships (user_id, org_id, role_id) "  # noqa: S608
+        f"SELECT u.id, '{ORG_B}', r.id FROM users u, roles r WHERE r.name = 'viewer'"
+    )
 
     with pytest.raises(ProgrammingError, match="row-level security"):
         run_as_app(app_url, ORG_A, insert)
@@ -68,4 +78,4 @@ def test_shared_tables_are_read_only(app_url: str, table: str) -> None:
     run_as_app(app_url, None, f"SELECT * FROM {table}")  # noqa: S608
 
     with pytest.raises(ProgrammingError, match="permission denied"):
-        run_as_app(app_url, None, f"INSERT INTO {table} VALUES ('owner')")  # noqa: S608
+        run_as_app(app_url, None, f"INSERT INTO {table} (name) VALUES ('owner')")  # noqa: S608

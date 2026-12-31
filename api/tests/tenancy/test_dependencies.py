@@ -1,6 +1,6 @@
 """Sends real requests through the tenant session to a real database (needs `make up`)."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from uuid import UUID, uuid4
 
 import pytest
@@ -10,12 +10,12 @@ from pydantic import SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.exc import InvalidRequestError
 
-from app.auth.context import AuthContext, get_auth_context
+from app.auth.tokens import create_access_token
 from app.core.config import Settings
 from app.main import create_app
 from app.tenancy.dependencies import TenantSession
 from app.tenancy.models import Membership, Organization
-from tests.tenancy.helpers import ORG_A, ORG_B, run_sql
+from tests.tenancy.helpers import ORG_A, ORG_B, query, run_sql
 
 READ_TENANT = "SELECT current_setting('app.current_org', true)"
 READ_CONNECTION_ID = "SELECT pg_backend_pid()"
@@ -40,9 +40,9 @@ async def app(app_url: str, two_orgs: None, settings: Settings) -> AsyncIterator
             raise HTTPException(409)
 
     @app.patch("/members")
-    async def set_unknown_role(session: TenantSession) -> None:
+    async def set_unknown_user(session: TenantSession) -> None:
         for member in await session.scalars(select(Membership)):
-            member.role = "unknown"
+            member.user_id = uuid4()
         await session.flush()
 
     @app.get("/keep-session")
@@ -61,9 +61,24 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
         yield client
 
 
-def log_in(app: FastAPI, org_id: UUID) -> None:
-    caller = AuthContext(user_id=uuid4(), org_id=org_id)
-    app.dependency_overrides[get_auth_context] = lambda: caller
+type LogIn = Callable[[UUID], None]
+
+
+@pytest.fixture
+async def log_in(client: AsyncClient, migrated_database: str, settings: Settings) -> LogIn:
+    """Make the client send a real token for Asha, who belongs to both organizations here."""
+    await query(
+        migrated_database,
+        "INSERT INTO memberships (user_id, org_id, role_id) "  # noqa: S608
+        f"SELECT u.id, '{ORG_B}', r.id FROM users u, roles r WHERE r.name = 'viewer'",
+    )
+    [asha] = await query(migrated_database, "SELECT id FROM users")
+
+    def send_token_for(org_id: UUID) -> None:
+        token = create_access_token(settings.secret_key, user_id=UUID(str(asha)), org_id=org_id)
+        client.headers["Authorization"] = f"Bearer {token}"
+
+    return send_token_for
 
 
 async def test_caller_without_login_is_rejected(client: AsyncClient) -> None:
@@ -73,13 +88,13 @@ async def test_caller_without_login_is_rejected(client: AsyncClient) -> None:
 
 
 async def test_tenant_does_not_carry_over_on_a_reused_connection(
-    app: FastAPI, client: AsyncClient
+    app: FastAPI, client: AsyncClient, log_in: LogIn
 ) -> None:
-    log_in(app, ORG_A)
+    log_in(ORG_A)
     first = (await client.get("/orgs")).json()
     async with app.state.engine.connect() as connection:
         between = await connection.scalar(text(READ_TENANT))
-    log_in(app, ORG_B)
+    log_in(ORG_B)
     second = (await client.get("/orgs")).json()
 
     assert first["connection"] == second["connection"]  # otherwise this test proves nothing
@@ -91,9 +106,9 @@ async def test_tenant_does_not_carry_over_on_a_reused_connection(
 @pytest.mark.usefixtures("membership_writes")
 @pytest.mark.parametrize(("fail", "status", "members_left"), [(False, 200, 0), (True, 409, 1)])
 async def test_commits_on_success_and_rolls_back_on_error(
-    app: FastAPI, client: AsyncClient, fail: bool, status: int, members_left: int
+    app: FastAPI, client: AsyncClient, log_in: LogIn, fail: bool, status: int, members_left: int
 ) -> None:
-    log_in(app, ORG_A)
+    log_in(ORG_A)
 
     response = await client.delete("/members", params={"fail": fail})
 
@@ -106,26 +121,28 @@ async def test_commits_on_success_and_rolls_back_on_error(
 
 
 @pytest.fixture
-def role_checked_at_commit(migrated_database: str) -> None:
+def user_checked_at_commit(migrated_database: str) -> None:
     """Delay one check until commit, so that the commit itself can fail."""
     run_sql(
         migrated_database,
-        "ALTER TABLE memberships ALTER CONSTRAINT fk_memberships_role_roles "
+        "ALTER TABLE memberships ALTER CONSTRAINT fk_memberships_user_id_users "
         "DEFERRABLE INITIALLY DEFERRED",
     )
 
 
-@pytest.mark.usefixtures("membership_writes", "role_checked_at_commit")
-async def test_failed_commit_is_not_reported_as_success(app: FastAPI, client: AsyncClient) -> None:
-    log_in(app, ORG_A)
+@pytest.mark.usefixtures("membership_writes", "user_checked_at_commit")
+async def test_failed_commit_is_not_reported_as_success(client: AsyncClient, log_in: LogIn) -> None:
+    log_in(ORG_A)
 
     response = await client.patch("/members")
 
     assert response.status_code == 500
 
 
-async def test_session_cannot_be_used_after_the_request(app: FastAPI, client: AsyncClient) -> None:
-    log_in(app, ORG_A)
+async def test_session_cannot_be_used_after_the_request(
+    app: FastAPI, client: AsyncClient, log_in: LogIn
+) -> None:
+    log_in(ORG_A)
     assert (await client.get("/keep-session")).status_code == 200
 
     with pytest.raises(InvalidRequestError, match="closed"):
