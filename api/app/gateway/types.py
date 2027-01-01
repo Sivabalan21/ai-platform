@@ -3,9 +3,9 @@
 Fields that hold customer text have repr=False, so logging one of these objects cannot leak it.
 """
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 # "length" means the answer was cut off at max_tokens. "refusal" means the model declined.
 FinishReason = Literal["stop", "length", "refusal", "other"]
@@ -21,6 +21,12 @@ ErrorKind = Literal[
 ]
 # Trying again can help with these. The others would fail the same way, or we cannot tell.
 RETRYABLE: frozenset[ErrorKind] = frozenset({"rate_limited", "timeout", "unavailable"})
+
+
+def replace_broken_characters(text: str) -> str:
+    """A model can send half of a character, such as half of an emoji. Nobody could store or send
+    a text that contains one. Two halves that belong together are joined."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 class GatewayModel(BaseModel):
@@ -63,14 +69,14 @@ class Usage(GatewayModel):
 
 
 class CompletionResponse(GatewayModel):
-    text: str = Field(repr=False)
+    text: Annotated[str, AfterValidator(replace_broken_characters)] = Field(repr=False)
     model: str  # as reported by the provider, which can be more exact than the requested name
     finish_reason: FinishReason
     usage: Usage
 
 
 class TextDelta(GatewayModel):
-    """The next piece of a streamed answer."""
+    """The next piece of a streamed answer. The other half of a character can be in the next one."""
 
     text: str = Field(repr=False)
 

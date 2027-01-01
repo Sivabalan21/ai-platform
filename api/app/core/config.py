@@ -36,11 +36,13 @@ def check_url(value: SecretStr, build: Callable[[str], object]) -> SecretStr:
 def encrypted_or_internal(url: str) -> bool:
     """True for https, and for http to this machine or to a Docker service such as langfuse-web.
 
-    Names on the internet have a dot. Names that only Docker knows do not.
+    Names on the internet have a dot. Names that only Docker knows do not, except the one for the
+    machine that it runs on.
     """
     parts = urlsplit(url)
     host = parts.hostname or ""
-    internal = host in ("127.0.0.1", "::1") or not any(mark in host for mark in ".:")
+    here = ("127.0.0.1", "::1", "host.docker.internal")
+    internal = host in here or not any(mark in host for mark in ".:")
     return bool(host) and (parts.scheme == "https" or (parts.scheme == "http" and internal))
 
 
@@ -92,13 +94,21 @@ class Settings(BaseSettings):
         return check_url(value, build)
 
     @model_validator(mode="after")
-    def traces_must_be_encrypted(self) -> Self:
-        """They carry our keys, and in "full" mode also prompts and answers."""
-        tracing = self.langfuse_public_key.get_secret_value() and (
-            self.langfuse_secret_key.get_secret_value()
+    def keys_and_prompts_must_be_encrypted(self) -> Self:
+        """Check the addresses that are in use. Over http, others could read what we send there."""
+        openai = self.openai_api_key.get_secret_value()
+        tracing = (
+            self.langfuse_public_key.get_secret_value()
+            and self.langfuse_secret_key.get_secret_value()
         )
-        if tracing and self.app_env != "local" and not encrypted_or_internal(self.langfuse_host):
-            raise ValueError("LANGFUSE_HOST must use https, unless it is on the same machine")
+        addresses = {
+            "OPENAI_BASE_URL": self.openai_base_url if openai else "",
+            "OLLAMA_BASE_URL": self.ollama_base_url,
+            "LANGFUSE_HOST": self.langfuse_host if tracing else "",
+        }
+        for name, url in addresses.items():
+            if url and self.app_env != "local" and not encrypted_or_internal(url):
+                raise ValueError(f"{name} must use https, unless it is on the same machine")
         return self
 
 

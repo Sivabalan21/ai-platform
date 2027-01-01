@@ -71,32 +71,39 @@ def test_short_secret_key_fails_without_printing_it(settings: Settings) -> None:
     assert "fragment" not in str(error.value)
 
 
+KEYS = {
+    "langfuse_host": ("langfuse_public_key", "langfuse_secret_key"),
+    "openai_base_url": ("openai_api_key",),
+    "ollama_base_url": (),
+}
+
+
+@pytest.mark.parametrize("name", KEYS)
 @pytest.mark.parametrize(
-    ("app_env", "host", "accepted"),
+    ("app_env", "url", "accepted"),
     [
-        ("production", "https://langfuse.example.test", True),
+        ("production", "https://service.example.test", True),
         ("production", "http://localhost:3000", True),
         ("production", "http://langfuse-web:3000", True),  # a service in Docker
-        ("production", "http://langfuse.example.test", False),
+        ("production", "http://host.docker.internal:11434", True),
+        ("production", "http://service.example.test", False),
         ("production", "http://10.0.0.5:3000", False),
         ("production", "http://[2001:db8::1]:3000", False),
         ("production", "localhost:3000", False),
-        ("local", "http://langfuse.example.test", True),
+        ("local", "http://service.example.test", True),
     ],
 )
-def test_traces_leave_the_machine_only_encrypted(
-    settings: Settings, app_env: str, host: str, accepted: bool
+def test_keys_and_prompts_leave_the_machine_only_encrypted(
+    settings: Settings, name: str, app_env: str, url: str, accepted: bool
 ) -> None:
-    values = settings.model_dump() | {"app_env": app_env, "langfuse_host": host}
-    Settings.model_validate(values)  # tracing is off, so the address does not matter
+    values = settings.model_dump() | {"app_env": app_env, name: url}
+    if KEYS[name]:
+        Settings.model_validate(values)  # not in use without a key, so it does not matter
 
-    values |= {
-        "langfuse_public_key": "public",
-        "langfuse_secret_key": "fragment",  # pragma: allowlist secret
-    }
+    values |= dict.fromkeys(KEYS[name], "fragment")
     if accepted:
         Settings.model_validate(values)
     else:
-        with pytest.raises(ValidationError, match="LANGFUSE_HOST must use https") as error:
+        with pytest.raises(ValidationError, match=f"{name.upper()} must use https") as error:
             Settings.model_validate(values)
         assert "fragment" not in str(error.value)

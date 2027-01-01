@@ -8,7 +8,12 @@ from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import SecretStr
 
-from app.gateway.providers.errors import error_kind, only_provider_errors, retry_after
+from app.gateway.providers.errors import (
+    error_kind,
+    only_provider_errors,
+    reading_answer,
+    retry_after,
+)
 from app.gateway.types import (
     CompletionRequest,
     CompletionResponse,
@@ -94,17 +99,18 @@ class OpenAIProvider:
                 max_completion_tokens=request.max_tokens,
                 temperature=openai.omit if request.temperature is None else request.temperature,
             )
-            if not completion.choices:
-                raise ProviderError(NAME, "unknown")
-            choice = completion.choices[0]
-            return CompletionResponse(
-                text=choice.message.content or "",
-                model=completion.model,
-                finish_reason="refusal"
-                if choice.message.refusal
-                else FINISH_REASONS.get(choice.finish_reason, "other"),
-                usage=to_usage(completion.usage),
-            )
+            with reading_answer(NAME):
+                if not completion.choices:
+                    raise ProviderError(NAME, "unknown")
+                choice = next(iter(completion.choices))
+                return CompletionResponse(
+                    text=choice.message.content or "",
+                    model=completion.model,
+                    finish_reason="refusal"
+                    if choice.message.refusal
+                    else FINISH_REASONS.get(choice.finish_reason, "other"),
+                    usage=to_usage(completion.usage),
+                )
 
     async def stream(self, request: CompletionRequest) -> AsyncGenerator[StreamEvent]:
         finish_reason: FinishReason | None = None
@@ -121,18 +127,23 @@ class OpenAIProvider:
                 stream_options={"include_usage": True},  # off by default
             ) as stream:
                 async for chunk in stream:
-                    model = chunk.model or model
-                    usage = chunk.usage or usage
-                    for choice in chunk.choices or []:  # empty in the chunk with the usage
-                        refused = refused or bool(choice.delta.refusal)
-                        if choice.delta.content:
-                            yield TextDelta(text=choice.delta.content)
-                        if choice.finish_reason:
-                            finish_reason = FINISH_REASONS.get(choice.finish_reason, "other")
+                    text = ""
+                    with reading_answer(NAME):
+                        model = chunk.model or model
+                        usage = chunk.usage or usage
+                        for choice in chunk.choices or []:  # empty in the chunk with the usage
+                            refused = refused or bool(choice.delta.refusal)
+                            text += choice.delta.content or ""
+                            if choice.finish_reason:
+                                finish_reason = FINISH_REASONS.get(choice.finish_reason, "other")
+                    if text:
+                        yield TextDelta(text=text)
             if finish_reason is None:  # the connection ended too early
                 raise ProviderError(NAME, "unavailable")
-            yield StreamEnd(
-                model=model,
-                finish_reason="refusal" if refused else finish_reason,
-                usage=to_usage(usage),
-            )
+            with reading_answer(NAME):
+                end = StreamEnd(
+                    model=model,
+                    finish_reason="refusal" if refused else finish_reason,
+                    usage=to_usage(usage),
+                )
+            yield end

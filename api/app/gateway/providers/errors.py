@@ -1,11 +1,14 @@
 """Turns every way a call can fail into a ProviderError. The original text can quote the prompt."""
 
+import logging
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 
 import httpx2
 
 from app.gateway.types import ErrorKind, ProviderError
+
+logger = logging.getLogger(__name__)
 
 # Some arrive as 429, like "slow down", but waiting does not help.
 OUT_OF_CREDIT = {"insufficient_quota", "billing_error", "enforced_spend_limit_reached"}
@@ -57,6 +60,18 @@ def from_network(provider: str, error: Exception) -> ProviderError | None:
     if isinstance(error, ValueError):  # an answer that we cannot read
         return ProviderError(provider, "unknown")
     return None
+
+
+@contextmanager
+def reading_answer(provider: str) -> Iterator[None]:
+    """Use it only around code that reads fields. The SDKs do not check that an answer is complete,
+    so any field can be missing or have another type."""
+    try:
+        yield
+    except (AttributeError, TypeError) as error:
+        # It can also be our own mistake, so the log says where. These texts name only types.
+        logger.warning("Could not read the answer of %s", provider, exc_info=error)
+        raise ProviderError(provider, "unknown") from None
 
 
 @contextmanager

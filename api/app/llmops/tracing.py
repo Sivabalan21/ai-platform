@@ -23,6 +23,7 @@ from opentelemetry.util.types import AttributeValue
 
 from app.core.config import Settings
 from app.gateway.calls import CallContent, FinishedCall
+from app.gateway.types import replace_broken_characters
 from app.llmops.trace_payload import Payload, TraceContentMode, build_trace_payload
 
 LEVELS = {"succeeded": "DEFAULT", "cancelled": "WARNING", "failed": "ERROR"}
@@ -78,8 +79,8 @@ def langfuse_attributes(payload: Payload, started_ns: int) -> dict[str, Attribut
     if "input" in payload:
         attributes[f"{observation}.input"] = json.dumps(payload["input"])
     if isinstance(output := payload.get("output"), str):
-        # A model can send half of a character pair. One of those would fail the whole batch.
-        attributes[f"{observation}.output"] = output.encode(errors="replace").decode()
+        # A streamed answer can still contain one, and it would fail the whole batch.
+        attributes[f"{observation}.output"] = replace_broken_characters(output)
     return attributes
 
 
