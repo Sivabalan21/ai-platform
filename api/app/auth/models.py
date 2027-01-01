@@ -33,6 +33,16 @@ class UserCredential(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class GoogleAccount(Base):
+    """Which user a Google account logs in as. The API has no access, as for UserCredential."""
+
+    __tablename__ = "google_accounts"
+
+    subject: Mapped[str] = mapped_column(primary_key=True)  # Google's permanent id for the account
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class RefreshTokenFamily(Base):
     """One login. Every refresh token that descends from it points here."""
 

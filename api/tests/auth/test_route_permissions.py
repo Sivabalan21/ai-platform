@@ -27,6 +27,11 @@ PUBLIC = {
     "POST /auth/logout",
     "POST /auth/accept-invite",
     "POST /auth/join-requests",
+    "GET /auth/google/login",
+    "GET /auth/google/callback",
+    "POST /auth/google/choose-organization",
+    "POST /auth/google/link",
+    "POST /auth/google/accept-invite",
     # Generated API documentation
     "GET /docs",
     "GET /docs/oauth2-redirect",
