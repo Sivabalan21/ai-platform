@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 from app.auth.context import AuthDep
 from app.auth.fields import RequestBody
 from app.auth.permissions import require_permission_briefly
+from app.gateway.calls import Caller
 from app.gateway.cost import cost_usd
 from app.gateway.dependencies import GatewayDep
-from app.gateway.ledger import Caller
 from app.gateway.registry import UnknownModelError, get_model
 from app.gateway.service import ProviderOffError
 from app.gateway.streaming import LlmStreamResponse

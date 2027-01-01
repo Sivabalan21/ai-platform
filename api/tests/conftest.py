@@ -38,6 +38,9 @@ def settings() -> Settings:
         anthropic_api_key=SecretStr(""),
         openai_api_key=SecretStr(""),
         ollama_base_url="",
+        trace_content_mode="metadata",
+        langfuse_public_key=SecretStr(""),
+        langfuse_secret_key=SecretStr(""),
     )
 
 

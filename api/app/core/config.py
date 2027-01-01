@@ -2,9 +2,10 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -30,6 +31,17 @@ def check_url(value: SecretStr, build: Callable[[str], object]) -> SecretStr:
             "not a valid URL; check the scheme and options, percent-encode special characters"
         ) from None
     return value
+
+
+def encrypted_or_internal(url: str) -> bool:
+    """True for https, and for http to this machine or to a Docker service such as langfuse-web.
+
+    Names on the internet have a dot. Names that only Docker knows do not.
+    """
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    internal = host in ("127.0.0.1", "::1") or not any(mark in host for mark in ".:")
+    return bool(host) and (parts.scheme == "https" or (parts.scheme == "http" and internal))
 
 
 class Settings(BaseSettings):
@@ -60,6 +72,13 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_base_url: str = "https://api.openai.com/v1"  # other services offer the same API
     ollama_base_url: str = ""
+    # What traces of LLM calls contain, unless an organization chose for itself. "full" includes
+    # prompts and answers, so it must be set on purpose.
+    trace_content_mode: Literal["full", "metadata"] = "metadata"
+    # Where traces go. Tracing is off while a key is empty.
+    langfuse_public_key: SecretStr = SecretStr("")
+    langfuse_secret_key: SecretStr = SecretStr("")
+    langfuse_host: str = "http://localhost:3000"
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -71,6 +90,16 @@ class Settings(BaseSettings):
     def url_must_be_usable(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
         build = create_async_engine if info.field_name == "database_url" else Redis.from_url
         return check_url(value, build)
+
+    @model_validator(mode="after")
+    def traces_must_be_encrypted(self) -> Self:
+        """They carry our keys, and in "full" mode also prompts and answers."""
+        tracing = self.langfuse_public_key.get_secret_value() and (
+            self.langfuse_secret_key.get_secret_value()
+        )
+        if tracing and self.app_env != "local" and not encrypted_or_internal(self.langfuse_host):
+            raise ValueError("LANGFUSE_HOST must use https, unless it is on the same machine")
+        return self
 
 
 class AdminSettings(BaseSettings):

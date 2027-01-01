@@ -48,6 +48,7 @@ def configure_logging(level: str) -> None:
         "anthropic",
         "openai",
         "httpcore2",
+        "urllib3",
     ):
         logging.getLogger(name).setLevel(max(root.level, logging.INFO))
     # Already at INFO it logs every URL, and the address of a provider can contain a password.

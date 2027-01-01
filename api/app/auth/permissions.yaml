@@ -11,6 +11,7 @@ permissions:
   documents:read: Open documents, if the document's own access list allows it
   documents:write: Upload, edit and delete documents
   gateway:test: Try a prompt against any AI model, which costs money
+  settings:manage: Change settings of the organization, such as what traces contain
 
 roles:
   admin:
@@ -23,6 +24,7 @@ roles:
     - documents:read
     - documents:write
     - gateway:test
+    - settings:manage
   engineer:
     - members:read
     - projects:read

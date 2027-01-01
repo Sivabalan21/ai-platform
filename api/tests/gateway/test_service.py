@@ -12,7 +12,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from app.gateway.ledger import Caller, Ledger
+from app.gateway.calls import Caller
+from app.gateway.ledger import Ledger
 from app.gateway.models import LlmCall
 from app.gateway.providers.base import Provider
 from app.gateway.registry import UnknownModelError

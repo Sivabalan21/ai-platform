@@ -53,6 +53,7 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
     )
 
     assert set(writable) == {
+        "audit_events INSERT",  # never UPDATE or DELETE: history cannot be rewritten
         "document_readers DELETE",
         "document_readers INSERT",
         "documents INSERT",
@@ -68,6 +69,7 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
         "llm_calls INSERT",  # never UPDATE or DELETE: costs cannot be rewritten
         "memberships DELETE",
         "memberships UPDATE",  # role_id only
+        "organizations UPDATE",  # trace_content_mode only
         "project_members DELETE",
         "project_members INSERT",
         "projects DELETE",

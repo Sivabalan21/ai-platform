@@ -15,10 +15,17 @@ from app.core.database import Base
 
 class Organization(Base):
     __tablename__ = "organizations"
+    __table_args__ = (
+        CheckConstraint(
+            "trace_content_mode IN ('full', 'metadata')", name="known_trace_content_mode"
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
     slug: Mapped[str] = mapped_column(unique=True)
     name: Mapped[str]
+    # Whether traces of LLM calls contain text. Empty means the default of the server.
+    trace_content_mode: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
