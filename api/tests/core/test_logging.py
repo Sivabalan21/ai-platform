@@ -32,12 +32,13 @@ def test_exception_type_is_logged_but_not_its_text() -> None:
 
 
 @pytest.mark.parametrize(("level", "expected"), [("DEBUG", logging.INFO), ("ERROR", logging.ERROR)])
-def test_debug_mode_does_not_log_uploaded_files(level: str, expected: int) -> None:
-    """In debug mode the S3 library logs request bodies."""
+def test_debug_mode_does_not_log_files_or_secrets(level: str, expected: int) -> None:
+    """In debug mode the S3 library logs request bodies, and Authlib the PKCE secret."""
     configure_logging(level)
 
     assert logging.getLogger("botocore.endpoint").getEffectiveLevel() == expected
     assert logging.getLogger("aiobotocore").getEffectiveLevel() == expected
+    assert logging.getLogger("authlib.integrations").getEffectiveLevel() == expected
 
 
 def test_access_log_leaves_out_the_query_string(capsys: pytest.CaptureFixture[str]) -> None:

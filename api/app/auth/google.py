@@ -10,7 +10,8 @@ from datetime import timedelta
 from uuid import UUID
 
 import httpx2
-from authlib.integrations.starlette_client import OAuth, OAuthError, StarletteOAuth2App
+from authlib.common.errors import AuthlibBaseError
+from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, SecretStr
@@ -102,7 +103,7 @@ async def redirect_to_google(
     try:
         # Without select_account, a person with several Google accounts may not get to choose.
         return await client.authorize_redirect(request, redirect_url, prompt="select_account")
-    except httpx2.HTTPError:
+    except (httpx2.HTTPError, ValueError):  # ValueError: the answer was not JSON
         raise GoogleUnavailableError from None
 
 
@@ -120,9 +121,9 @@ async def read_answer(client: StarletteOAuth2App, request: Request) -> GooglePer
     """
     try:
         token = await client.authorize_access_token(request)
-    except OAuthError:
+    except AuthlibBaseError:
         raise GoogleLoginFailedError from None
-    except httpx2.HTTPError:
+    except (httpx2.HTTPError, ValueError):  # ValueError: the answer was not JSON
         raise GoogleUnavailableError from None
     claims = token.get("userinfo")  # set only when there was an ID token
     if not claims:
@@ -154,8 +155,10 @@ async def read_ticket(redis: Redis, ticket: str) -> GooglePerson:
     return GooglePerson.model_validate_json(saved)
 
 
-async def delete_ticket(redis: Redis, ticket: str) -> None:
-    await redis.delete(ticket_key(ticket))
+async def use_up_ticket(redis: Redis, ticket: str) -> None:
+    """Call this last. Of two requests with the same ticket, only one gets past here."""
+    if await redis.delete(ticket_key(ticket)) != 1:
+        raise InvalidTicketError
 
 
 async def find_linked_user(engine: AsyncEngine, person: GooglePerson) -> UUID | None:

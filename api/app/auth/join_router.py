@@ -179,7 +179,8 @@ async def approve(
     except EmailTakenError:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "This email got an account after the request was sent. The person must ask again",
+            "This email already has an account. Invite the person if they log in with Google. "
+            "Otherwise reject this request, and they can ask again",
         ) from None
     return ApproveResponse(email=email, role=body.role)
 

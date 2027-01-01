@@ -1,5 +1,6 @@
 """Logging in with Google, played by tests/auth/fake_google.py (needs `make up`)."""
 
+import asyncio
 import time
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -7,15 +8,20 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 import pytest
 from fastapi import FastAPI
-from httpx import AsyncClient, Response
+from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.auth.google import clean_name, create_google_client, ticket_key
 from app.auth.tokens import hash_token
 from app.core.config import Settings
+from app.main import create_app
 from app.tenancy.seed import PASSWORD
 from tests.auth.fake_google import CLIENT_ID, CLIENT_SECRET, FakeGoogle, new_key
-from tests.tenancy.helpers import Tenants, query
+from tests.auth.join_helpers import ask
+from tests.tenancy.helpers import Tenants, query, wait_until_blocked
 
 BEN = {"sub": "google-ben", "email": "Ben@acme-a.test", "name": "Ben"}
 DANA = {"sub": "google-dana", "email": "dana@consultant.test", "name": "Dana"}
@@ -316,6 +322,113 @@ async def test_says_when_google_is_down_or_not_set_up(
     app.state.google = None
     for path in ("login", "callback"):
         assert (await client.get(f"/auth/google/{path}")).status_code == 503
+
+
+@pytest.mark.parametrize("problem", ["down", "sends_html"])
+@pytest.mark.parametrize("moment", ["login", "callback"])
+async def test_trouble_at_google_gives_503(
+    app: FastAPI, client: AsyncClient, google: FakeGoogle, problem: str, moment: str
+) -> None:
+    answer = google.approve(await start(client), **BEN) if moment == "callback" else {}
+    setattr(google, problem, True)
+    if moment == "login":
+        # Forget what Google said about itself, as after a restart.
+        app.state.google.server_metadata.pop("_loaded_at", None)
+
+    response = await client.get(f"/auth/google/{moment}", params=answer)
+
+    assert response.status_code == 503
+
+
+async def test_callback_without_a_code_is_refused(client: AsyncClient, google: FakeGoogle) -> None:
+    state = google.approve(await start(client))["state"]
+
+    response = await client.get("/auth/google/callback", params={"state": state})
+
+    assert response.status_code == 400
+
+
+async def test_one_ticket_gives_one_login(
+    tenants: Tenants, client: AsyncClient, google: FakeGoogle
+) -> None:
+    await link(client, (await next_step(client, google, **DANA))[1])
+    _, ticket = await next_step(client, google, **DANA)
+    body = {"ticket": ticket, "organization_id": str(tenants.org_a)}
+
+    choose = "/auth/google/choose-organization"
+    answers = await asyncio.gather(*(client.post(choose, json=body) for _ in range(5)))
+
+    assert sorted(answer.status_code for answer in answers) == [200, 401, 401, 401, 401]
+
+
+async def test_accepting_waits_for_the_invite_before_creating_a_user(
+    tenants: Tenants, client: AsyncClient, google: FakeGoogle
+) -> None:
+    """Approving a join request locks the invite and then creates the user. In another order the
+    two would wait for each other."""
+    invite = await add_invite(tenants, "acme-a", "nina@example.com")
+    _, ticket = await next_step(client, google, **NINA)
+    body = {"ticket": ticket, "invite_token": invite}
+    engine = create_async_engine(tenants.admin_url, poolclass=NullPool)
+
+    async with engine.connect() as connection:
+        await connection.execute(text("SET lock_timeout = '3s'"))
+        await connection.execute(text("SELECT 1 FROM invites FOR UPDATE"))
+        request = asyncio.create_task(client.post("/auth/google/accept-invite", json=body))
+        await wait_until_blocked(tenants.admin_url)
+        # Fails if the waiting request has already added this email.
+        await connection.execute(
+            text("INSERT INTO users (email, name) VALUES ('nina@example.com', 'Nina')")
+        )
+        await connection.rollback()
+
+    assert await who(client, await request) == ("Nina", "Acme A")
+
+
+async def test_password_routes_cannot_take_over_an_account_without_a_password(
+    tenants: Tenants, client: AsyncClient, google: FakeGoogle
+) -> None:
+    invite = await add_invite(tenants, "acme-a", "nina@example.com")
+    _, ticket = await next_step(client, google, **NINA)
+    body = {"ticket": ticket, "invite_token": invite}
+    joined = await client.post("/auth/google/accept-invite", json=body)
+    nina = {"name": "Nina", "password": "chosen by an attacker"}  # pragma: allowlist secret
+    passwords = await count(tenants, "user_credentials")
+
+    sign_up = {"organization_name": "Own", "email": "nina@example.com", **nina}
+    assert (await client.post("/auth/signup", json=sign_up)).status_code == 409
+
+    second = await add_invite(tenants, "acme-b", "nina@example.com")
+    accepted = await client.post("/auth/accept-invite", json={"token": second, **nina})
+    assert accepted.status_code == 400
+
+    login = {"email": "hana@acme-b.test", "password": PASSWORD}
+    hana = (await client.post("/auth/login", json=login)).json()["access_token"]
+    admin = {"Authorization": f"Bearer {hana}"}
+    join_link = (await client.post("/join-link", headers=admin)).json()["token"]
+    await ask(client, join_link, "nina@example.com")
+    [waiting] = (await client.get("/join-requests", headers=admin)).json()
+    approved = await client.post(
+        f"/join-requests/{waiting['id']}/approve", json={"role": "viewer"}, headers=admin
+    )
+    assert approved.status_code == 409
+
+    assert await count(tenants, "user_credentials") == passwords
+    assert await who(client, joined) == ("Nina", "Acme A")
+
+
+@pytest.mark.parametrize(("app_env", "secure"), [("local", False), ("production", True)])
+async def test_cookie_is_limited(
+    app: FastAPI, google: FakeGoogle, settings: Settings, app_env: str, secure: bool
+) -> None:
+    other = create_app(settings.model_copy(update={"app_env": app_env}))
+    other.state.google = app.state.google
+    async with AsyncClient(transport=ASGITransport(other), base_url="https://test") as client:
+        cookie = (await client.get("/auth/google/login")).headers["Set-Cookie"].lower()
+
+    for part in ("google_login=", "path=/auth/google;", "max-age=600", "httponly", "samesite=lax"):
+        assert part in cookie
+    assert ("secure" in cookie) is secure
 
 
 def test_login_is_off_without_settings(settings: Settings, app: FastAPI) -> None:

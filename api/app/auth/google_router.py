@@ -22,13 +22,13 @@ from app.auth.google import (
     InvalidTicketError,
     accept_invite_with_google,
     create_ticket,
-    delete_ticket,
     find_linked_user,
     has_password_account,
     link_account,
     read_answer,
     read_ticket,
     redirect_to_google,
+    use_up_ticket,
 )
 from app.auth.login import (
     ChooseOrganizationError,
@@ -177,7 +177,7 @@ async def google_choose_organization(
         tokens = await start_login(
             engine, settings.secret_key, user_id=user_id, org_id=body.organization_id
         )
-    await delete_ticket(redis, body.ticket.get_secret_value())
+        await use_up_ticket(redis, body.ticket.get_secret_value())
     return token_response(tokens, response)
 
 
@@ -206,7 +206,7 @@ async def google_link(
         except ChooseOrganizationError as choice:
             # The link is saved, so the same ticket now works for choosing.
             raise one_more_step("choose_organization", ticket, choice.organizations) from None
-    await delete_ticket(redis, ticket)
+        await use_up_ticket(redis, ticket)
     return token_response(tokens, response)
 
 
@@ -233,5 +233,5 @@ async def google_accept_invite(
         except AccountNotLinkedError:
             raise one_more_step("enter_password", ticket) from None
         tokens = await start_login(engine, settings.secret_key, user_id=user_id, org_id=org_id)
-    await delete_ticket(redis, ticket)
+        await use_up_ticket(redis, ticket)
     return token_response(tokens, response)

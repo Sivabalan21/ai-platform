@@ -70,6 +70,11 @@ def upgrade() -> None:
             member_id uuid;
             joined_org uuid;
         BEGIN
+            -- Lock the invite before creating a user, in the same order as accept_invite() and
+            -- approve_join_request(). Otherwise two of them could wait for each other.
+            PERFORM 1 FROM invites
+            WHERE token_hash = p_token_hash AND accepted_at IS NULL FOR UPDATE;
+
             SELECT user_id INTO member_id FROM google_accounts WHERE subject = p_subject;
             IF member_id IS NULL THEN
                 INSERT INTO users (email, name) VALUES (p_email, p_name)

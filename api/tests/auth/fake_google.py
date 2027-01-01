@@ -29,6 +29,7 @@ class FakeGoogle:
         self.key = new_key()
         self.sign_with = self.key  # change this to forge a token
         self.down = False
+        self.sends_html = False  # an error page where JSON is expected
         self._logins: dict[str, tuple[dict[str, str], dict[str, Any]]] = {}
 
     def approve(self, url: str, **claims: Any) -> dict[str, str]:
@@ -42,6 +43,8 @@ class FakeGoogle:
     async def handle(self, request: httpx2.Request) -> httpx2.Response:
         if self.down:
             raise httpx2.ConnectError("no network")
+        if self.sends_html:
+            return httpx2.Response(200, text="<html>Sorry</html>")
         url = str(request.url)
         if url == DISCOVERY_URL:
             return httpx2.Response(

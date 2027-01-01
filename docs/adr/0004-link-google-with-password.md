@@ -26,13 +26,17 @@ victim would start working in an account whose password the attacker still knows
 ## Decision
 Ask for the password once. Afterwards we recognize the person by Google's permanent account id (`sub`), never by email,
 because an email can later belong to somebody else. A person without an account needs an invite link, and the invite
-must have been sent to the email that Google confirms. Their new account has no password.
+must have been sent to the email that Google confirms. Their new account has no password. Once an account is linked,
+invites are compared with the email stored in our account.
 
 ## Consequences
 - Easier: a Google login can never open an account that its owner did not connect.
 - Harder: if an attacker has already registered somebody's email, that person cannot use Google or an invite with it.
   They are blocked, but nothing of theirs is exposed.
-- Watch: people who join with Google have no password, so losing the Google account means losing access.
+- Watch: people who join with Google have no password, so losing the Google account means losing access. A new Google
+  account with the same email does not help, because it has another id.
+- Watch: people without a password cannot use a join link. Their request can be sent but not approved, and an admin has
+  to invite them instead. The public route does not explain this, because that would reveal that the account exists.
 - Watch: three more database functions skip row-level security (see ADR 0003).
 - Revisit when signup verifies emails. Accounts with a verified email could then be linked without the password.
 
