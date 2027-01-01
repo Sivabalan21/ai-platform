@@ -30,10 +30,11 @@ class Bucket:
             found += [item["Key"] for item in page.get("Contents", [])]
         return found
 
-    async def unfinished(self) -> list[str]:
+    async def unfinished(self) -> list[tuple[str, str]]:
+        """Key and upload id of uploads that were started and neither finished nor aborted."""
         page = await self.s3.list_multipart_uploads(Bucket=self.name)
-        keys = [item["Key"] for item in page.get("Uploads", [])]
-        return [key for key in keys if key.startswith(self.prefixes)]
+        uploads = [(item["Key"], item["UploadId"]) for item in page.get("Uploads", [])]
+        return [upload for upload in uploads if upload[0].startswith(self.prefixes)]
 
     async def read(self, key: str) -> bytes:
         response = await self.s3.get_object(Bucket=self.name, Key=key)
@@ -43,7 +44,7 @@ class Bucket:
 
 @pytest.fixture
 async def bucket(tenants: Tenants, settings: Settings) -> AsyncIterator[Bucket]:
-    """The organizations get new ids in every test, so this never touches your own files."""
+    """The organizations get new ids in every run, so this never touches your own files."""
     async with get_session().create_client(
         "s3",
         endpoint_url=settings.s3_endpoint,
@@ -55,10 +56,12 @@ async def bucket(tenants: Tenants, settings: Settings) -> AsyncIterator[Bucket]:
         yield bucket
         for key in await bucket.files():
             await s3.delete_object(Bucket=bucket.name, Key=key)
+        for key, upload_id in await bucket.unfinished():
+            await s3.abort_multipart_upload(Bucket=bucket.name, Key=key, UploadId=upload_id)
 
 
 @pytest.fixture
-async def documents_url(client: AsyncClient, log_in: LogIn) -> str:  # noqa: F811
+async def documents_url(client: AsyncClient, log_in: LogIn, bucket: Bucket) -> str:  # noqa: F811
     """Upload URL of a project with only Ben in it. The client stays logged in as Ben."""
     await log_in("Ben")
     project = (await client.post("/projects", json={"name": "Website"})).json()

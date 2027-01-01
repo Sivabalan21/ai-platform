@@ -73,6 +73,17 @@ def migrated_template(alembic_config: Config) -> Iterator[str]:
         yield str(make_url(url).database)
 
 
+@pytest.fixture(scope="session")
+def seeded_template(migrated_template: str) -> Iterator[str]:
+    """The same, with the sample data. Loading it takes longer than copying a whole database."""
+    with temporary_database(copy_of=migrated_template) as url:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("DATABASE_ADMIN_URL", url)
+            patch.setenv("APP_ENV", "local")
+            asyncio.run(seed.main())
+        yield str(make_url(url).database)
+
+
 @pytest.fixture
 def empty_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """A new database, so these tests never touch your development data."""
@@ -82,9 +93,18 @@ def empty_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 
 @pytest.fixture
-def migrated_database(migrated_template: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """Admin URL of a temporary database with every migration applied."""
-    with temporary_database(copy_of=migrated_template) as url:
+def migrated_database(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[str]:
+    """Admin URL of a temporary database with every migration applied.
+
+    It also has the sample data when the test uses the tenants fixture, directly or not.
+    """
+    has_sample_data = "tenants" in request.fixturenames
+    template = request.getfixturevalue(
+        "seeded_template" if has_sample_data else "migrated_template"
+    )
+    with temporary_database(copy_of=template) as url:
         monkeypatch.setenv("DATABASE_ADMIN_URL", url)
         yield url
 
@@ -110,9 +130,10 @@ def two_orgs(migrated_database: str) -> None:
 
 
 @pytest.fixture
-def tenants(migrated_database: str, app_url: str, monkeypatch: pytest.MonkeyPatch) -> Tenants:
-    """acme-a (8 members) and acme-b (7 members) from the sample data. Dana belongs to both."""
-    monkeypatch.setenv("APP_ENV", "local")
-    asyncio.run(seed.main())
+def tenants(migrated_database: str, app_url: str) -> Tenants:
+    """acme-a (8 members) and acme-b (7 members) from the sample data. Dana belongs to both.
+
+    Their ids are the same in every test of one run, but each test has its own database.
+    """
     org_a, org_b = run_sql(migrated_database, "SELECT id FROM organizations ORDER BY slug")
     return Tenants(migrated_database, app_url, UUID(str(org_a)), UUID(str(org_b)))

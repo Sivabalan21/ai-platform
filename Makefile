@@ -15,7 +15,7 @@ down: ## Stop the local services (data is kept)
 	$(COMPOSE) down
 
 test: ## Run the tests (needs `make up`)
-	$(UV_RUN) pytest
+	$(UV_RUN) pytest -n 4
 
 lint: ## Check code style and formatting
 	$(UV_RUN) ruff check .
