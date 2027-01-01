@@ -7,7 +7,12 @@ import httpx2
 from anthropic.types import MessageDeltaUsage, MessageParam
 from pydantic import SecretStr
 
-from app.gateway.providers.errors import error_kind, only_provider_errors, retry_after
+from app.gateway.providers.errors import (
+    error_kind,
+    only_provider_errors,
+    reading_answer,
+    retry_after,
+)
 from app.gateway.types import (
     CompletionRequest,
     CompletionResponse,
@@ -48,7 +53,7 @@ def from_sdk(error: Exception) -> ProviderError | None:
 
 def to_usage(usage: anthropic.types.Usage | None) -> Usage:
     """Claude's input_tokens leaves out everything that touched the cache. Ours includes it."""
-    if usage is None:  # the SDK does not check that the answer is complete
+    if usage is None:
         raise ProviderError(NAME, "unknown")
     read = usage.cache_read_input_tokens or 0
     written = usage.cache_creation_input_tokens or 0
@@ -103,14 +108,15 @@ class AnthropicProvider:
                 system=request.system or anthropic.omit,
                 max_tokens=request.max_tokens,
             )
-            blocks = message.content or []  # the SDK does not check that it is there
-            return CompletionResponse(
-                # Other blocks hold the model's reasoning, which is not part of the answer.
-                text="".join(block.text for block in blocks if block.type == "text"),
-                model=message.model,
-                finish_reason=FINISH_REASONS.get(message.stop_reason, "other"),
-                usage=to_usage(message.usage),
-            )
+            with reading_answer(NAME):
+                blocks = message.content or []
+                return CompletionResponse(
+                    # Other blocks hold the model's reasoning, which is not part of the answer.
+                    text="".join(block.text for block in blocks if block.type == "text"),
+                    model=message.model,
+                    finish_reason=FINISH_REASONS.get(message.stop_reason, "other"),
+                    usage=to_usage(message.usage),
+                )
 
     async def stream(self, request: CompletionRequest) -> AsyncGenerator[StreamEvent]:
         """Reads the plain events. The SDK's helper crashes when a stream ends before it starts."""
@@ -127,17 +133,23 @@ class AnthropicProvider:
                 stream=True,
             ) as stream:
                 async for event in stream:
-                    if event.type == "message_start":
-                        model, usage = event.message.model, event.message.usage
-                    elif event.type == "content_block_delta" and event.delta.type == "text_delta":
-                        yield TextDelta(text=event.delta.text)
-                    elif event.type == "message_delta" and usage is not None:
-                        stop_reason = event.delta.stop_reason
-                        usage = add_final_counts(usage, event.usage)
+                    text = ""
+                    with reading_answer(NAME):
+                        if event.type == "message_start":
+                            model, usage = event.message.model, event.message.usage
+                        elif event.type == "content_block_delta":
+                            text = event.delta.text if event.delta.type == "text_delta" else ""
+                        elif event.type == "message_delta" and usage is not None:
+                            stop_reason = event.delta.stop_reason
+                            usage = add_final_counts(usage, event.usage)
+                    if text:
+                        yield TextDelta(text=text)
             if stop_reason is None:  # the connection ended too early
                 raise ProviderError(NAME, "unavailable")
-            yield StreamEnd(
-                model=model,
-                finish_reason=FINISH_REASONS.get(stop_reason, "other"),
-                usage=to_usage(usage),
-            )
+            with reading_answer(NAME):
+                end = StreamEnd(
+                    model=model,
+                    finish_reason=FINISH_REASONS.get(stop_reason, "other"),
+                    usage=to_usage(usage),
+                )
+            yield end

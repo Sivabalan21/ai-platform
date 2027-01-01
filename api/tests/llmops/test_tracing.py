@@ -287,9 +287,13 @@ async def test_half_of_a_character_pair_is_replaced(
     engine: AsyncEngine, traces: InMemorySpanExporter, caller: Caller
 ) -> None:
     """Protobuf refuses it, and then the other traces of the same batch would be lost too."""
-    broken = json.dumps(ANSWER).replace(MARKER, "\\ud83d")
-    answer = httpx2.Response(200, text=broken, headers={"content-type": "application/json"})
-    await gateway_with(answer, engine, traces, "full").complete(caller, REQUEST)
+    choice = {"index": 0, "delta": {"content": "answer \ud83d"}, "finish_reason": "stop"}
+    chunk = ANSWER | {"object": "chat.completion.chunk", "choices": [choice]}
+    answer = httpx2.Response(
+        200, text=f"data: {json.dumps(chunk)}\n\n", headers={"content-type": "text/event-stream"}
+    )
+    gateway = gateway_with(answer, engine, traces, "full")
+    assert [event async for event in gateway.stream(caller, REQUEST)]
     assert attribute(only_trace(traces), "output") == "answer ?"
 
 
