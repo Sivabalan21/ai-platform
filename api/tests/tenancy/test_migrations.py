@@ -25,6 +25,7 @@ TABLES = {
     "documents",
     "document_readers",
     "google_accounts",
+    "llm_calls",
 }
 
 

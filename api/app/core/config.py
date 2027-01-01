@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     google_client_secret: SecretStr = SecretStr("")
     # Must match a redirect URI that is registered at Google exactly.
     google_redirect_url: str = "http://localhost:8000/auth/google/callback"
+    # LLM providers. Each one is off while its key, or the address for Ollama, is empty.
+    anthropic_api_key: SecretStr = SecretStr("")
+    openai_api_key: SecretStr = SecretStr("")
+    openai_base_url: str = "https://api.openai.com/v1"  # other services offer the same API
+    ollama_base_url: str = ""
 
     @field_validator("log_level", mode="before")
     @classmethod

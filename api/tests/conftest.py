@@ -34,6 +34,10 @@ def settings() -> Settings:
         s3_access_key=SecretStr(os.environ.get("S3_ACCESS_KEY", "documents_user")),
         s3_secret_key=SecretStr(os.environ.get("S3_SECRET_KEY", "documents_password")),
         s3_bucket=os.environ.get("S3_BUCKET", "documents"),
+        # Off even when .env has real keys, so that no test can ever spend money.
+        anthropic_api_key=SecretStr(""),
+        openai_api_key=SecretStr(""),
+        ollama_base_url="",
     )
 
 

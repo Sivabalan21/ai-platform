@@ -65,6 +65,7 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
         "join_links UPDATE",
         "join_requests DELETE",
         "join_requests INSERT",
+        "llm_calls INSERT",  # never UPDATE or DELETE: costs cannot be rewritten
         "memberships DELETE",
         "memberships UPDATE",  # role_id only
         "project_members DELETE",
