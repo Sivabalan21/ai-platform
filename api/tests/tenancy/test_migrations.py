@@ -23,6 +23,7 @@ TABLES = {
     "projects",
     "project_members",
     "documents",
+    "document_readers",
 }
 
 

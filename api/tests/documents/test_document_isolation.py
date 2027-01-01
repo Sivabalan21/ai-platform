@@ -66,3 +66,28 @@ async def test_another_organizations_project_looks_like_it_does_not_exist(
         response = await client.post(url, params={"name": "a"}, content=b"x")
         assert (response.status_code, response.json()["detail"]) == (404, "Project not found")
     assert await bucket.files() == []
+
+
+def test_lists_of_readers_stay_in_the_organization(both_documents: Tenants) -> None:
+    insert = (
+        "INSERT INTO document_readers (document_id, user_id, org_id) "
+        "SELECT d.id, m.user_id, {org} FROM documents d "
+        "JOIN memberships m ON m.org_id = d.org_id JOIN roles r ON r.id = m.role_id "
+        "WHERE r.name = 'admin'"
+    )
+    run_sql(both_documents.admin_url, insert.format(org="d.org_id"))
+    owners = "SELECT org_id FROM document_readers"
+    org_a, org_b = both_documents.org_a, both_documents.org_b
+
+    for org_id in (org_a, org_b):
+        assert run_as_app(both_documents.app_url, org_id, owners) == [org_id]
+    assert run_as_app(both_documents.app_url, None, owners) == []
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        run_as_app(both_documents.app_url, org_a, insert.format(org=f"'{org_b}'"))
+    # As admin there is no row-level security, so only the foreign keys protect here.
+    with pytest.raises(IntegrityError, match="fk_document_readers"):
+        run_sql(
+            both_documents.admin_url,
+            "DELETE FROM document_readers",
+            insert.format(org=f"'{org_a}'"),
+        )

@@ -8,15 +8,30 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from sqlalchemy import select
 from starlette.requests import ClientDisconnect
 
 from app.auth.context import AuthDep
-from app.auth.permissions import require_permission_briefly
+from app.auth.fields import RequestBody
+from app.auth.permissions import require_permission, require_permission_briefly
 from app.core.dependencies import EngineDep
 from app.core.storage import EmptyFileError, StorageDep, StorageError
+from app.documents.access import (
+    Access,
+    DocumentNotFoundError,
+    NotAReaderError,
+    NotTheUploaderError,
+    UnknownPersonError,
+    can_read,
+    change_access,
+    find_readable_document,
+    read_access,
+)
+from app.documents.models import Document
 from app.documents.uploads import MAX_FILE_BYTES, FileTooLargeError, upload_document
 from app.projects.projects import NotInProjectError, ProjectNotFoundError
+from app.tenancy.dependencies import TenantSession
 
 router = APIRouter(tags=["documents"])
 
@@ -42,6 +57,21 @@ class DocumentResponse(BaseModel):
     mime_type: str
     uploaded_by: UUID | None  # empty when that account was deleted
     created_at: datetime
+    access: Access
+
+
+class DocumentAccess(RequestBody):
+    """Who can read a document, besides its uploader."""
+
+    access: Access
+    user_ids: Annotated[set[UUID], Field(max_length=200)] = set()
+
+    @model_validator(mode="after")
+    def list_needs_people(self) -> "DocumentAccess":
+        # Ignoring the list would let the uploader believe that only these people can read it.
+        if self.user_ids and self.access is not Access.PEOPLE:
+            raise ValueError("user_ids can only be used when access is people")
+        return self
 
 
 @contextmanager
@@ -54,6 +84,20 @@ def document_errors() -> Iterator[None]:
     except NotInProjectError:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Only people in this project can add documents"
+        ) from None
+    except DocumentNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found") from None
+    except NotAReaderError:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "You do not have access to this document"
+        ) from None
+    except NotTheUploaderError:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the person who uploaded this document can do this"
+        ) from None
+    except UnknownPersonError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Somebody on the list is not a member"
         ) from None
     except FileTooLargeError:
         raise HTTPException(
@@ -111,3 +155,51 @@ async def post_document(
             chunks=request.stream(),
         )
     return DocumentResponse.model_validate(document)
+
+
+@router.get("/documents", dependencies=[require_permission("documents:read")])
+async def get_documents(
+    auth: AuthDep,
+    session: TenantSession,
+    project_id: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+) -> list[DocumentResponse]:
+    """List the documents the caller can read, newest first."""
+    query = select(Document).where(can_read(auth.user_id))
+    if project_id is not None:
+        query = query.where(Document.project_id == project_id)
+    rows = await session.scalars(
+        query.order_by(Document.created_at.desc(), Document.id).limit(limit).offset(offset)
+    )
+    return [DocumentResponse.model_validate(document) for document in rows]
+
+
+@router.get("/documents/{document_id}", dependencies=[require_permission("documents:read")])
+async def get_document(
+    document_id: UUID, auth: AuthDep, session: TenantSession
+) -> DocumentResponse:
+    """Facts about one document, without the file."""
+    with document_errors():
+        document = await find_readable_document(session, auth, document_id)
+    return DocumentResponse.model_validate(document)
+
+
+@router.get("/documents/{document_id}/access", dependencies=[require_permission("documents:write")])
+async def get_document_access(
+    document_id: UUID, auth: AuthDep, session: TenantSession
+) -> DocumentAccess:
+    """Who can read the document. Only the uploader sees this."""
+    with document_errors():
+        access, user_ids = await read_access(session, auth, document_id)
+    return DocumentAccess(access=access, user_ids=set(user_ids))
+
+
+@router.put("/documents/{document_id}/access", dependencies=[require_permission("documents:write")])
+async def put_document_access(
+    document_id: UUID, body: DocumentAccess, auth: AuthDep, session: TenantSession
+) -> DocumentAccess:
+    """Replace who can read the document. "people" with an empty list means only the uploader."""
+    with document_errors():
+        await change_access(session, auth, document_id, access=body.access, user_ids=body.user_ids)
+    return body
