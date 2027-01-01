@@ -11,7 +11,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 FinishReason = Literal["stop", "length", "refusal", "other"]
 
 ErrorKind = Literal[
-    "rate_limited", "timeout", "unavailable", "invalid_request", "authentication", "unknown"
+    "rate_limited",
+    "timeout",
+    "unavailable",
+    "invalid_request",
+    "authentication",
+    "out_of_credit",
+    "unknown",
 ]
 # Trying again can help with these. The others would fail the same way, or we cannot tell.
 RETRYABLE: frozenset[ErrorKind] = frozenset({"rate_limited", "timeout", "unavailable"})
@@ -43,15 +49,16 @@ class CompletionRequest(GatewayModel):
 class Usage(GatewayModel):
     """Tokens as counted by the provider. This is what we pay for."""
 
-    # All input, including the cached part. Providers disagree on this, so adapters convert it.
+    # All input, including both cache parts. Providers disagree on this, so adapters convert it.
     input_tokens: int = Field(ge=0)
-    cached_input_tokens: int = Field(default=0, ge=0)
+    cached_input_tokens: int = Field(default=0, ge=0)  # read from a cache, usually cheaper
+    cache_write_input_tokens: int = Field(default=0, ge=0)  # stored in one, sometimes dearer
     output_tokens: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def cached_is_part_of_input(self) -> Self:
-        if self.cached_input_tokens > self.input_tokens:
-            raise ValueError("cached_input_tokens cannot be more than input_tokens")
+    def cache_parts_fit_in_input(self) -> Self:
+        if self.cached_input_tokens + self.cache_write_input_tokens > self.input_tokens:
+            raise ValueError("the cache parts cannot be more than input_tokens")
         return self
 
 

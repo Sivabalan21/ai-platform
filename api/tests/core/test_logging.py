@@ -39,6 +39,8 @@ def test_debug_mode_does_not_log_files_or_secrets(level: str, expected: int) -> 
     assert logging.getLogger("botocore.endpoint").getEffectiveLevel() == expected
     assert logging.getLogger("aiobotocore").getEffectiveLevel() == expected
     assert logging.getLogger("authlib.integrations").getEffectiveLevel() == expected
+    for name in ("anthropic", "openai", "httpx2", "httpcore2.http11"):
+        assert logging.getLogger(name).getEffectiveLevel() == expected
 
 
 def test_access_log_leaves_out_the_query_string(capsys: pytest.CaptureFixture[str]) -> None:

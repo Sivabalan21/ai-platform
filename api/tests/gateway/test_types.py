@@ -39,9 +39,9 @@ def test_a_request_needs_a_message() -> None:
         CompletionRequest(model="m", messages=(), max_tokens=10)
 
 
-def test_cached_tokens_are_part_of_the_input() -> None:
+def test_cache_tokens_are_part_of_the_input() -> None:
     with pytest.raises(ValidationError):
-        Usage(input_tokens=5, cached_input_tokens=6, output_tokens=0)
+        Usage(input_tokens=5, cached_input_tokens=3, cache_write_input_tokens=3, output_tokens=0)
 
 
 @pytest.mark.parametrize(
@@ -52,6 +52,7 @@ def test_cached_tokens_are_part_of_the_input() -> None:
         ("unavailable", True),
         ("invalid_request", False),
         ("authentication", False),
+        ("out_of_credit", False),
         ("unknown", False),
     ],
 )
