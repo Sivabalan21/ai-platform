@@ -1,0 +1,150 @@
+"""The gateway: the one place where features call a model."""
+
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from contextlib import aclosing, asynccontextmanager
+from dataclasses import dataclass, field
+
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.core.config import Settings
+from app.gateway.cost import cost_usd
+from app.gateway.ledger import Caller, FinishedCall, Ledger, Status
+from app.gateway.providers.base import Provider
+from app.gateway.providers.connect import open_providers
+from app.gateway.registry import Model, get_model
+from app.gateway.retry import Retrier
+from app.gateway.types import (
+    CompletionRequest,
+    CompletionResponse,
+    ErrorKind,
+    ProviderError,
+    StreamEnd,
+    StreamEvent,
+    Usage,
+)
+
+
+class ProviderOffError(Exception):
+    """The model is in our list, but its provider has no key or address in the settings."""
+
+
+@dataclass
+class RunningCall:
+    """What we learn while a call runs."""
+
+    clock: Callable[[], float]
+    retrier: Retrier
+    started_at: float = field(init=False)
+    # Stays like this only when the call ends without an answer or an error: the user left.
+    status: Status = "cancelled"
+    error_kind: ErrorKind | None = None
+    usage: Usage | None = None
+    first_text_at: float | None = None
+    ended_at: float | None = None
+
+    def __post_init__(self) -> None:
+        self.started_at = self.clock()
+
+    def text_arrived(self) -> None:
+        if self.first_text_at is None:
+            self.first_text_at = self.clock()
+
+    def succeeded(self, usage: Usage) -> None:
+        self.status, self.usage, self.ended_at = "succeeded", usage, self.clock()
+
+    def failed(self, kind: ErrorKind) -> None:
+        # A mistake in the reader's code after the last event does not undo the success.
+        if self.status != "succeeded":
+            self.status, self.error_kind = "failed", kind
+
+    def ms_until(self, moment: float) -> int:
+        return round((moment - self.started_at) * 1000)
+
+
+class Gateway:
+    def __init__(
+        self,
+        providers: Mapping[str, Provider],
+        ledger: Ledger,
+        new_retrier: Callable[[], Retrier] = Retrier,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.providers = providers
+        self.ledger = ledger
+        self.new_retrier = new_retrier
+        self.clock = clock
+
+    def find(self, name: str) -> tuple[Model, Provider]:
+        """Raises before anything is sent, so there is nothing to record yet."""
+        model = get_model(name)
+        if model.provider not in self.providers:
+            raise ProviderOffError
+        return model, self.providers[model.provider]
+
+    async def complete(self, caller: Caller, request: CompletionRequest) -> CompletionResponse:
+        model, provider = self.find(request.model)
+        async with self.recorded(caller, request, model) as call:
+            response = await call.retrier.complete(provider, request)
+            call.succeeded(response.usage)
+            return response
+
+    async def stream(
+        self, caller: Caller, request: CompletionRequest
+    ) -> AsyncGenerator[StreamEvent]:
+        """Close it with aclosing() when you may stop early. That ends the provider's work too."""
+        model, provider = self.find(request.model)
+        async with (
+            self.recorded(caller, request, model) as call,
+            aclosing(call.retrier.stream(provider, request)) as events,
+        ):
+            async for event in events:
+                if isinstance(event, StreamEnd):
+                    call.succeeded(event.usage)
+                else:
+                    call.text_arrived()
+                yield event
+
+    @asynccontextmanager
+    async def recorded(
+        self, caller: Caller, request: CompletionRequest, model: Model
+    ) -> AsyncIterator[RunningCall]:
+        """Add one row to the ledger, however the call ends."""
+        call = RunningCall(self.clock, self.new_retrier())
+        try:
+            yield call
+        except ProviderError as error:
+            call.failed(error.kind)
+            raise
+        except Exception:
+            call.failed("unknown")
+            raise
+        finally:
+            await self.ledger.record(
+                FinishedCall(
+                    caller=caller,
+                    provider=model.provider,
+                    model=request.model,
+                    status=call.status,
+                    error_kind=call.error_kind,
+                    attempts=call.retrier.attempts,
+                    usage=call.usage,
+                    cost_usd=cost_usd(model, call.usage) if call.usage else None,
+                    latency_ms=call.ms_until(
+                        self.clock() if call.ended_at is None else call.ended_at
+                    ),
+                    ttft_ms=call.ms_until(call.first_text_at)
+                    if call.first_text_at is not None
+                    else None,
+                )
+            )
+
+
+@asynccontextmanager
+async def open_gateway(settings: Settings, engine: AsyncEngine) -> AsyncIterator[Gateway]:
+    async with open_providers(settings) as providers:
+        ledger = Ledger(engine)
+        try:
+            yield Gateway(providers, ledger)
+        finally:
+            await ledger.finish()

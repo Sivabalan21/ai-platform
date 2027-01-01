@@ -12,6 +12,7 @@ from app.auth import models as auth_models  # noqa: F401  (importing registers t
 from app.core.config import AdminSettings
 from app.core.database import Base
 from app.documents import models as document_models  # noqa: F401  (importing registers the tables)
+from app.gateway import models as gateway_models  # noqa: F401  (importing registers the tables)
 from app.projects import models as project_models  # noqa: F401  (importing registers the tables)
 from app.tenancy import models  # noqa: F401  (importing registers the tables on Base)
 

@@ -21,6 +21,7 @@ from app.core.errors import invalid_request
 from app.core.logging import configure_logging
 from app.core.storage import open_storage
 from app.documents.router import router as documents_router
+from app.gateway.service import open_gateway
 from app.health.router import router as health_router
 from app.projects.router import router as projects_router
 from app.tenancy.router import router as members_router
@@ -32,10 +33,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with open_connections(config) as (engine, redis), open_storage(config) as storage:
+        async with (
+            open_connections(config) as (engine, redis),
+            open_storage(config) as storage,
+            open_gateway(config, engine) as gateway,
+        ):
             app.state.engine = engine
             app.state.redis = redis
             app.state.storage = storage
+            app.state.gateway = gateway
             app.state.google = create_google_client(config, redis)
             yield
 
