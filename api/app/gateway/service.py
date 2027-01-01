@@ -8,8 +8,9 @@ from dataclasses import dataclass, field
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
+from app.gateway.calls import Caller, FinishedCall, Status
 from app.gateway.cost import cost_usd
-from app.gateway.ledger import Caller, FinishedCall, Ledger, Status
+from app.gateway.ledger import Ledger
 from app.gateway.providers.base import Provider
 from app.gateway.providers.connect import open_providers
 from app.gateway.registry import Model, get_model

@@ -4,49 +4,20 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
-from decimal import Decimal
-from typing import Literal
-from uuid import UUID
 
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.gateway.calls import FinishedCall
 from app.gateway.models import LlmCall
-from app.gateway.types import ErrorKind, Usage
+from app.llmops.trace_payload import build_trace_payload
 from app.tenancy.current_org import set_current_org
 
 logger = logging.getLogger(__name__)
 
 WRITE_LIMIT = 5.0  # seconds. The user is waiting for an answer that is already there.
 FINISH_LIMIT = 10.0  # seconds, when the server stops
-
-# Every part of the product that calls a model, so that costs can be split by feature.
-Feature = Literal["gateway_test"]
-Status = Literal["succeeded", "failed", "cancelled"]
-
-
-@dataclass(frozen=True)
-class Caller:
-    """Who pays for the call, and what it is for."""
-
-    org_id: UUID
-    user_id: UUID | None  # None for work that nobody asked for directly, such as a nightly job
-    feature: Feature
-
-
-@dataclass(frozen=True)
-class FinishedCall:
-    caller: Caller
-    provider: str
-    model: str
-    status: Status
-    error_kind: ErrorKind | None
-    attempts: int
-    usage: Usage | None
-    cost_usd: Decimal | None
-    latency_ms: int
-    ttft_ms: int | None
+MISSING = "LLM call is missing from the ledger: %s"
 
 
 class Ledger:
@@ -100,14 +71,15 @@ class Ledger:
                         cost_usd=call.cost_usd,
                         latency_ms=call.latency_ms,
                         ttft_ms=call.ttft_ms,
+                        trace_id=call.trace_id,
                     )
                 )
         except asyncio.CancelledError:
-            logger.error("LLM call is missing from the ledger: %s", call)
+            logger.error(MISSING, build_trace_payload(call, None, "metadata"))
             raise
         except Exception:
             # The numbers are in the log, so that the row can still be added by hand.
-            logger.exception("LLM call is missing from the ledger: %s", call)
+            logger.exception(MISSING, build_trace_payload(call, None, "metadata"))
 
     async def finish(self) -> None:
         """Wait for the last rows before the database connections close.

@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_base_url: str = "https://api.openai.com/v1"  # other services offer the same API
     ollama_base_url: str = ""
+    # What traces of LLM calls contain, unless an organization chose for itself. "full" includes
+    # prompts and answers, so it must be set on purpose.
+    trace_content_mode: Literal["full", "metadata"] = "metadata"
 
     @field_validator("log_level", mode="before")
     @classmethod

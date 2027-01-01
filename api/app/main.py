@@ -24,6 +24,7 @@ from app.documents.router import router as documents_router
 from app.gateway.router import router as gateway_router
 from app.gateway.service import open_gateway
 from app.health.router import router as health_router
+from app.llmops.router import router as tracing_settings_router
 from app.projects.router import router as projects_router
 from app.tenancy.router import router as members_router
 
@@ -72,4 +73,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(projects_router)
     app.include_router(documents_router)
     app.include_router(gateway_router)
+    app.include_router(tracing_settings_router)
     return app

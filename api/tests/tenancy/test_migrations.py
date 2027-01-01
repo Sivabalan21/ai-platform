@@ -26,6 +26,7 @@ TABLES = {
     "document_readers",
     "google_accounts",
     "llm_calls",
+    "audit_events",
 }
 
 
