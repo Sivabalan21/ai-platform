@@ -14,6 +14,8 @@ from app.core.config import Settings
 from app.core.dependencies import open_connections
 from app.core.errors import invalid_request
 from app.core.logging import configure_logging
+from app.core.storage import open_storage
+from app.documents.router import router as documents_router
 from app.health.router import router as health_router
 from app.projects.router import router as projects_router
 from app.tenancy.router import router as members_router
@@ -25,9 +27,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with open_connections(config) as (engine, redis):
+        async with open_connections(config) as (engine, redis), open_storage(config) as storage:
             app.state.engine = engine
             app.state.redis = redis
+            app.state.storage = storage
             yield
 
     app = FastAPI(title="Enterprise AI Platform", lifespan=lifespan)
@@ -40,4 +43,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(roles_router)
     app.include_router(join_router)
     app.include_router(projects_router)
+    app.include_router(documents_router)
     return app

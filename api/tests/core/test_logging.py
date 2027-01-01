@@ -2,7 +2,9 @@ import json
 import logging
 import sys
 
-from app.core.logging import JsonFormatter
+import pytest
+
+from app.core.logging import JsonFormatter, configure_logging
 
 
 def make_record(message: str, *, with_error: bool = False) -> logging.LogRecord:
@@ -27,3 +29,12 @@ def test_exception_type_is_logged_but_not_its_text() -> None:
 
     assert json.loads(line)["error_type"] == "ConnectionError"
     assert private_text not in line
+
+
+@pytest.mark.parametrize(("level", "expected"), [("DEBUG", logging.INFO), ("ERROR", logging.ERROR)])
+def test_debug_mode_does_not_log_uploaded_files(level: str, expected: int) -> None:
+    """In debug mode the S3 library logs request bodies."""
+    configure_logging(level)
+
+    assert logging.getLogger("botocore.endpoint").getEffectiveLevel() == expected
+    assert logging.getLogger("aiobotocore").getEffectiveLevel() == expected

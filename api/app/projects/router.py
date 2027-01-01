@@ -19,6 +19,7 @@ from app.projects.projects import (
     NotInProjectError,
     PersonNotFoundError,
     ProjectNameTakenError,
+    ProjectNotEmptyError,
     ProjectNotFoundError,
     add_project_member,
     create_project,
@@ -70,6 +71,8 @@ def project_errors() -> Iterator[None]:
         ) from None
     except ProjectNameTakenError:
         raise HTTPException(status.HTTP_409_CONFLICT, "This project name is already used") from None
+    except ProjectNotEmptyError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This project still has documents") from None
     except LastProjectMemberError:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "You are the last person in this project. Add somebody first"
@@ -124,6 +127,7 @@ async def patch_project(
     dependencies=[require_permission("projects:write")],
 )
 async def remove_project(project_id: UUID, session: TenantSession) -> None:
+    """Delete a project that has no documents."""
     with project_errors():
         await delete_project(session, project_id)
 

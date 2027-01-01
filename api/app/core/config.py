@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     redis_url: SecretStr
     # Signs access tokens. Anyone who knows it can log in as any user of any organization.
     secret_key: SecretStr = Field(min_length=32)
+    # Object storage for uploaded files
+    s3_endpoint: str
+    s3_region: str = "us-east-1"  # MinIO accepts this default
+    s3_access_key: SecretStr
+    s3_secret_key: SecretStr
+    s3_bucket: str
 
     @field_validator("log_level", mode="before")
     @classmethod

@@ -22,6 +22,7 @@ TABLES = {
     "join_requests",
     "projects",
     "project_members",
+    "documents",
 }
 
 

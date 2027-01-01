@@ -25,8 +25,12 @@ class ProjectNameTakenError(Exception):
     """Another project of this organization has this name."""
 
 
+class ProjectNotEmptyError(Exception):
+    """The project still has documents."""
+
+
 class NotInProjectError(Exception):
-    """Only people in the project may change who is in it."""
+    """Only people in the project may change who is in it or add documents."""
 
 
 class PersonNotFoundError(Exception):
@@ -79,9 +83,14 @@ async def rename_project(session: AsyncSession, project_id: UUID, name: str) -> 
 
 
 async def delete_project(session: AsyncSession, project_id: UUID) -> None:
-    deleted = await session.scalar(
-        delete(Project).where(Project.id == project_id).returning(Project.id)
-    )
+    try:
+        deleted = await session.scalar(
+            delete(Project).where(Project.id == project_id).returning(Project.id)
+        )
+    except IntegrityError as error:
+        if error_code(error) == FOREIGN_KEY_VIOLATION:
+            raise ProjectNotEmptyError from None
+        raise
     if deleted is None:
         raise ProjectNotFoundError
 
@@ -102,20 +111,25 @@ async def insert_member(
         raise
 
 
-async def lock_own_project(session: AsyncSession, auth: AuthContext, project_id: UUID) -> None:
-    """Make sure that the project exists and the caller is in it.
-
-    Members can read the project's documents. If others could add people, they could add
-    themselves. This also applies to admins. The lock makes membership changes take turns.
-    """
-    project = select(Project.id).where(Project.id == project_id).with_for_update()
-    if await session.scalar(project) is None:
-        raise ProjectNotFoundError
+async def refuse_outsider(session: AsyncSession, auth: AuthContext, project_id: UUID) -> None:
+    """Raise NotInProjectError unless the caller is in the project. This also applies to admins."""
     own_membership = select(ProjectMember.user_id).where(
         ProjectMember.project_id == project_id, ProjectMember.user_id == auth.user_id
     )
     if await session.scalar(own_membership) is None:
         raise NotInProjectError
+
+
+async def lock_own_project(session: AsyncSession, auth: AuthContext, project_id: UUID) -> None:
+    """Make sure that the project exists and the caller is in it.
+
+    Members can read the project's documents. If others could add people, they could add
+    themselves. The lock makes membership changes take turns.
+    """
+    project = select(Project.id).where(Project.id == project_id).with_for_update()
+    if await session.scalar(project) is None:
+        raise ProjectNotFoundError
+    await refuse_outsider(session, auth, project_id)
 
 
 async def add_project_member(
