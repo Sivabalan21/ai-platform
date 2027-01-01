@@ -15,6 +15,7 @@ from app.core.dependencies import open_connections
 from app.core.errors import invalid_request
 from app.core.logging import configure_logging
 from app.health.router import router as health_router
+from app.projects.router import router as projects_router
 from app.tenancy.router import router as members_router
 
 
@@ -38,4 +39,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(invites_router)
     app.include_router(roles_router)
     app.include_router(join_router)
+    app.include_router(projects_router)
     return app

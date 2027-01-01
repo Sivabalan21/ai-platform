@@ -20,6 +20,8 @@ TABLES = {
     "invites",
     "join_links",
     "join_requests",
+    "projects",
+    "project_members",
 }
 
 

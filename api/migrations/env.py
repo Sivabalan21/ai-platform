@@ -11,6 +11,7 @@ from sqlalchemy.pool import NullPool
 from app.auth import models as auth_models  # noqa: F401  (importing registers the tables)
 from app.core.config import AdminSettings
 from app.core.database import Base
+from app.projects import models as project_models  # noqa: F401  (importing registers the tables)
 from app.tenancy import models  # noqa: F401  (importing registers the tables on Base)
 
 logging.basicConfig(level=logging.WARNING, format="%(message)s")

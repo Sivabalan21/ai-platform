@@ -63,6 +63,11 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
         "join_requests INSERT",
         "memberships DELETE",
         "memberships UPDATE",  # role_id only
+        "project_members DELETE",
+        "project_members INSERT",
+        "projects DELETE",
+        "projects INSERT",
+        "projects UPDATE",  # name only
         "refresh_token_families INSERT",
         "refresh_token_families UPDATE",  # revoked_at only
         "refresh_tokens INSERT",
