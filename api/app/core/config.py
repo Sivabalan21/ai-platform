@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # What traces of LLM calls contain, unless an organization chose for itself. "full" includes
     # prompts and answers, so it must be set on purpose.
     trace_content_mode: Literal["full", "metadata"] = "metadata"
+    # Where traces go. Tracing is off while a key is empty.
+    langfuse_public_key: SecretStr = SecretStr("")
+    langfuse_secret_key: SecretStr = SecretStr("")
+    langfuse_host: str = "http://localhost:3000"
 
     @field_validator("log_level", mode="before")
     @classmethod

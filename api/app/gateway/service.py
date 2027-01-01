@@ -5,10 +5,11 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, field
 
+from opentelemetry.trace import NoOpTracer, Tracer
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
-from app.gateway.calls import Caller, FinishedCall, Status
+from app.gateway.calls import CallContent, Caller, FinishedCall, Status
 from app.gateway.cost import cost_usd
 from app.gateway.ledger import Ledger
 from app.gateway.providers.base import Provider
@@ -24,6 +25,7 @@ from app.gateway.types import (
     StreamEvent,
     Usage,
 )
+from app.llmops.tracing import CallTrace, open_tracer
 
 
 class ProviderOffError(Exception):
@@ -36,6 +38,7 @@ class RunningCall:
 
     clock: Callable[[], float]
     retrier: Retrier
+    trace: CallTrace
     started_at: float = field(init=False)
     # Stays like this only when the call ends without an answer or an error: the user left.
     status: Status = "cancelled"
@@ -43,11 +46,13 @@ class RunningCall:
     usage: Usage | None = None
     first_text_at: float | None = None
     ended_at: float | None = None
+    answer: list[str] = field(default_factory=list, repr=False)  # for the trace
 
     def __post_init__(self) -> None:
         self.started_at = self.clock()
 
-    def text_arrived(self) -> None:
+    def text_arrived(self, text: str) -> None:
+        self.answer.append(text)
         if self.first_text_at is None:
             self.first_text_at = self.clock()
 
@@ -72,6 +77,7 @@ class RunningCall:
             cost_usd=None if self.usage is None else cost_usd(model, self.usage),
             latency_ms=self.ms_until(ended_at),
             ttft_ms=None if self.first_text_at is None else self.ms_until(self.first_text_at),
+            trace_id=self.trace.trace_id,
         )
 
     def ms_until(self, moment: float) -> int:
@@ -85,11 +91,13 @@ class Gateway:
         ledger: Ledger,
         new_retrier: Callable[[], Retrier] = Retrier,
         clock: Callable[[], float] = time.monotonic,
+        tracer: Tracer | None = None,
     ) -> None:
         self.providers = providers
         self.ledger = ledger
         self.new_retrier = new_retrier
         self.clock = clock
+        self.tracer = tracer or NoOpTracer()
 
     def find(self, name: str) -> tuple[Model, Provider]:
         """Raises before anything is sent, so there is nothing to record yet."""
@@ -102,6 +110,7 @@ class Gateway:
         model, provider = self.find(request.model)
         async with self.recorded(caller, request, model) as call:
             response = await call.retrier.complete(provider, request)
+            call.answer.append(response.text)
             call.succeeded(response.usage)
             return response
 
@@ -118,15 +127,15 @@ class Gateway:
                 if isinstance(event, StreamEnd):
                     call.succeeded(event.usage)
                 else:
-                    call.text_arrived()
+                    call.text_arrived(event.text)
                 yield event
 
     @asynccontextmanager
     async def recorded(
         self, caller: Caller, request: CompletionRequest, model: Model
     ) -> AsyncIterator[RunningCall]:
-        """Add one row to the ledger, however the call ends."""
-        call = RunningCall(self.clock, self.new_retrier())
+        """Add one row to the ledger and send one trace, however the call ends."""
+        call = RunningCall(self.clock, self.new_retrier(), CallTrace(self.tracer))
         with self.ledger.expect_row():
             try:
                 yield call
@@ -137,14 +146,21 @@ class Gateway:
                 call.failed("unknown")
                 raise
             finally:
-                await self.ledger.record(call.finished(caller, request.model, model))
+                content = CallContent(
+                    system=request.system,
+                    messages=request.messages,
+                    answer="".join(call.answer) or None,
+                )
+                await self.ledger.record(
+                    call.finished(caller, request.model, model), content, call.trace
+                )
 
 
 @asynccontextmanager
 async def open_gateway(settings: Settings, engine: AsyncEngine) -> AsyncIterator[Gateway]:
-    async with open_providers(settings) as providers:
-        ledger = Ledger(engine)
+    async with open_tracer(settings) as tracer, open_providers(settings) as providers:
+        ledger = Ledger(engine, settings.trace_content_mode)
         try:
-            yield Gateway(providers, ledger)
+            yield Gateway(providers, ledger, tracer=tracer)
         finally:
             await ledger.finish()
