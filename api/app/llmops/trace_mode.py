@@ -16,8 +16,9 @@ async def change_trace_mode(
 ) -> None:
     """None goes back to the default of the server."""
     # The lock makes a second change wait, so that every event names the right old value.
+    # With key_share, new rows that point to the organization, such as LLM calls, do not wait.
     query = select(Organization.trace_content_mode).where(Organization.id == auth.org_id)
-    old = await session.scalar(query.with_for_update())
+    old = await session.scalar(query.with_for_update(key_share=True))
     if old == mode:
         return
     await session.execute(

@@ -3,15 +3,23 @@
 Real adapters and the real database, with a fake network and traces that stay in memory.
 """
 
+import asyncio
+import base64
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Iterator
-from contextlib import aclosing
+from contextlib import aclosing, contextmanager
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 from typing import Any
 from uuid import UUID
 
 import httpx2
 import pytest
+from opentelemetry import context, trace
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -28,6 +36,7 @@ from app.gateway.retry import Retrier
 from app.gateway.service import Gateway, open_gateway
 from app.gateway.types import CompletionRequest, Message, ProviderError
 from app.llmops.trace_payload import TraceContentMode
+from app.llmops.tracing import open_tracer
 from tests.tenancy.helpers import Tenants, query
 
 MARKER = "private-customer-text"
@@ -274,16 +283,198 @@ async def test_no_text_when_the_choice_cannot_be_read(
     assert MARKER not in only_trace(traces).to_json()
 
 
-async def test_an_unreachable_langfuse_does_not_disturb_calls(
-    settings: Settings, engine: AsyncEngine, caller: Caller, tenants: Tenants
+async def test_half_of_a_character_pair_is_replaced(
+    engine: AsyncEngine, traces: InMemorySpanExporter, caller: Caller
 ) -> None:
-    broken = settings.model_copy(
+    """Protobuf refuses it, and then the other traces of the same batch would be lost too."""
+    broken = json.dumps(ANSWER).replace(MARKER, "\\ud83d")
+    answer = httpx2.Response(200, text=broken, headers={"content-type": "application/json"})
+    await gateway_with(answer, engine, traces, "full").complete(caller, REQUEST)
+    assert attribute(only_trace(traces), "output") == "answer ?"
+
+
+async def test_a_cancelled_write_is_logged_and_traced_without_text(
+    traces: InMemorySpanExporter,
+    caller: Caller,
+    engine: AsyncEngine,
+    debug_logs: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writing = asyncio.Event()
+
+    async def hang(*args: object) -> None:
+        writing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("app.gateway.ledger.set_current_org", hang)
+    gateway = gateway_with(httpx2.Response(200, json=ANSWER), engine, traces, "full")
+    call = asyncio.create_task(gateway.complete(caller, REQUEST))
+    await asyncio.wait_for(writing.wait(), 5)
+    for write in gateway.ledger.writes:
+        write.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+
+    assert MARKER not in only_trace(traces).to_json()
+    printed = debug_logs.readouterr().err
+    assert "missing from the ledger" in printed
+    assert MARKER not in printed
+
+
+# --- The real sender, and a small server in the place of Langfuse ---
+
+
+class FakeLangfuse(ThreadingHTTPServer):
+    def __init__(self, status: int = 200, hang: bool = False) -> None:
+        super().__init__(("127.0.0.1", 0), FakeLangfuseHandler)
+        self.status = status
+        self.hang = hang
+        self.stopped = Event()
+        self.requests: list[tuple[str, dict[str, str], bytes]] = []
+
+
+class FakeLangfuseHandler(BaseHTTPRequestHandler):
+    server: FakeLangfuse
+
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        headers = {name.lower(): value for name, value in self.headers.items()}
+        self.server.requests.append((self.path, headers, body))
+        if self.server.hang:
+            self.server.stopped.wait(30)
+            return
+        self.send_response(self.server.status)
+        self.send_header("Location", "/elsewhere")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@contextmanager
+def fake_langfuse(status: int = 200, hang: bool = False) -> Iterator[FakeLangfuse]:
+    server = FakeLangfuse(status, hang)
+    Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        yield server
+    finally:
+        server.stopped.set()
+        server.shutdown()
+        server.server_close()
+
+
+def with_langfuse(settings: Settings, host: str) -> Settings:
+    return settings.model_copy(
         update={
-            "langfuse_public_key": SecretStr("test-only"),
-            "langfuse_secret_key": SecretStr("test-only"),
-            "langfuse_host": "http://localhost:1",
+            "app_env": "test",
+            "langfuse_public_key": SecretStr("public"),
+            "langfuse_secret_key": SecretStr("private"),
+            "langfuse_host": host,
         }
     )
+
+
+def address(server: FakeLangfuse) -> str:
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+async def test_langfuse_gets_the_right_request(
+    settings: Settings,
+    engine: AsyncEngine,
+    caller: Caller,
+    tenants: Tenants,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await choose(tenants, caller.org_id, "full")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-other-service=its-login")
+    monkeypatch.setenv("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "5")
+    monkeypatch.setenv("OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT", "2")
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: json_lines(*LINES)))
+    before = time.time_ns()
+    with fake_langfuse() as server:
+        async with open_gateway(with_langfuse(settings, address(server)), engine) as gateway:
+            gateway.providers = {"ollama": OllamaProvider("http://ollama.test", http)}
+            assert [event async for event in gateway.stream(caller, LOCAL)]
+    after = time.time_ns()
+
+    [(path, headers, body)] = server.requests
+    assert path == "/api/public/otel/v1/traces"
+    scheme, login = headers["authorization"].split()
+    assert (scheme, base64.b64decode(login)) == ("Basic", b"public:private")
+    assert headers["content-type"] == "application/x-protobuf"
+    assert headers["x-langfuse-ingestion-version"] == "4"
+    assert "x-other-service" not in headers
+
+    [resource] = ExportTraceServiceRequest.FromString(body).resource_spans
+    assert {item.key: item.value.string_value for item in resource.resource.attributes} == {
+        "service.name": "ai-platform-api",
+        "langfuse.environment": "test",
+    }
+    [span] = resource.scope_spans[0].spans
+    sent = {item.key: item.value.string_value for item in span.attributes}
+    assert sent["langfuse.observation.output"] == f"answer {MARKER} more"
+    assert len(json.loads(sent["langfuse.observation.input"])) == 2
+
+    [row] = await query(
+        tenants.admin_url,
+        "SELECT trace_id || ' ' || latency_ms || ' ' || ttft_ms FROM llm_calls",
+    )
+    trace_id, latency_ms, ttft_ms = str(row).split()
+    assert span.trace_id.hex() == trace_id
+    assert before <= span.start_time_unix_nano <= after
+    assert span.end_time_unix_nano - span.start_time_unix_nano == int(latency_ms) * 1_000_000
+    first_text_at = datetime.fromisoformat(sent["langfuse.observation.completion_start_time"])
+    expected = span.start_time_unix_nano / 1e9 + int(ttft_ms) / 1000
+    assert first_text_at.timestamp() == pytest.approx(expected, abs=0.001)
+
+
+async def test_a_redirect_is_reported(settings: Settings, caplog: pytest.LogCaptureFixture) -> None:
+    with fake_langfuse(status=308) as server:
+        async with open_tracer(with_langfuse(settings, address(server))) as tracer:
+            tracer.start_span("x").end()
+    assert len(server.requests) == 1  # not followed
+    assert "check LANGFUSE_HOST" in caplog.text
+
+
+async def test_a_langfuse_that_hangs_does_not_hold_up_the_shutdown(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.llmops.tracing.SEND_LIMIT", 0.3)
+    with fake_langfuse(hang=True) as server:
+        async with open_tracer(with_langfuse(settings, address(server))) as tracer:
+            for _ in range(2_000):  # four batches, which would each wait for the limit
+                tracer.start_span("x").end()
+            started_at = time.monotonic()
+        assert time.monotonic() - started_at < 1
+    assert server.requests
+
+
+async def test_a_trace_id_is_never_taken_from_outside(
+    engine: AsyncEngine, traces: InMemorySpanExporter, caller: Caller
+) -> None:
+    outside = trace.SpanContext(0xABC, 1, is_remote=True, trace_flags=trace.TraceFlags(1))
+    token = context.attach(trace.set_span_in_context(trace.NonRecordingSpan(outside)))
+    try:
+        gateway = gateway_with(httpx2.Response(200, json=ANSWER), engine, traces)
+        await gateway.complete(caller, REQUEST)
+    finally:
+        context.detach(token)
+    span = only_trace(traces)
+    assert span.parent is None
+    assert span.context is not None
+    assert span.context.trace_id != 0xABC
+
+
+async def test_an_unreachable_langfuse_does_not_disturb_calls(
+    settings: Settings,
+    engine: AsyncEngine,
+    caller: Caller,
+    tenants: Tenants,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.llmops.tracing.SEND_LIMIT", 0.3)
+    broken = with_langfuse(settings, "http://localhost:1")
     async with open_gateway(broken, engine) as gateway:
         http = httpx2.AsyncClient(
             transport=httpx2.MockTransport(lambda request: httpx2.Response(200, json=ANSWER))

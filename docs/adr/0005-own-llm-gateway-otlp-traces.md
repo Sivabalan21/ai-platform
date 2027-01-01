@@ -28,7 +28,7 @@ For the traces:
    - Pros: less code, and it knows Langfuse's own field names.
    - Cons: made to capture inputs and outputs for us, which is what we must control. It ties our code to one product.
 2. **The OpenTelemetry SDK, sending to Langfuse's OTLP endpoint.**
-   - Pros: an open standard, and only what we set ourselves is sent.
+   - Pros: an open standard. It captures nothing by itself, so a trace holds only what we put in it.
    - Cons: we translate our fields into Langfuse's names by hand.
 
 ## Decision
@@ -37,18 +37,22 @@ OpenTelemetry SDK. The code that fills a trace receives only the result of `buil
 itself, so there is one place that decides what leaves the system.
 
 ## Consequences
-- Easier: every call gets a usage row and a trace, without any work in the feature.
+- Easier: usage rows and traces are written for every feature, without any work in the feature. If a row cannot be
+  saved, its numbers go to the log.
 - Easier: another tracing product that accepts OTLP needs a new address and new field names, not new instrumentation.
 - Harder: a new provider needs an adapter, unless it offers an API compatible with one that we support.
 - Watch: prices are in `api/app/gateway/models.yaml` and must be updated by hand when a provider changes them.
 - Watch: traces can be lost, for example while Langfuse is down. The `llm_calls` table is the record for costs, and
   Langfuse is only for looking into calls.
+- Watch: `TRACE_CONTENT_MODE=full` applies to every organization that has not chosen a mode itself, and this is not in
+  the audit log. It is meant for local development. The default is `metadata`.
+- Watch: when the API stops while Langfuse hangs, it waits a few seconds and then drops the remaining traces.
 - Watch: our tracer is not the global one. If it were, other libraries could send prompts past our rules. Tracing of
   web requests or database queries has to keep this separation.
 - Revisit when several services need to call models. The module could then become a service of its own.
 
 ## Evidence
 - `api/tests/llmops/test_tracing.py`: in `metadata` mode, a marker in the prompt and the answer appears in no trace or
-  log. Calls still work when Langfuse cannot be reached.
+  log. Calls still work when Langfuse cannot be reached. The request that Langfuse receives is checked too.
 - One normal and one streamed call per provider, compared by hand on 2027-01-01: tokens, cost, latency, time to first
   token and trace id in Langfuse were the same as in `llm_calls`.

@@ -3,14 +3,19 @@
 import asyncio
 import base64
 import json
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Any
 
+import requests
+from opentelemetry.context import Context
+from opentelemetry.exporter.otlp.proto.http import Compression
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import SpanLimits, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import NoOpTracer, Tracer, format_trace_id
@@ -21,6 +26,7 @@ from app.gateway.calls import CallContent, FinishedCall
 from app.llmops.trace_payload import Payload, TraceContentMode, build_trace_payload
 
 LEVELS = {"succeeded": "DEFAULT", "cancelled": "WARNING", "failed": "ERROR"}
+SEND_LIMIT = 3  # seconds for one batch, and for the last batches when the server stops
 
 
 def number(payload: Payload, key: str) -> int:
@@ -82,7 +88,13 @@ class CallTrace:
 
     def __init__(self, tracer: Tracer) -> None:
         self.started_ns = time.time_ns()
-        self.span = tracer.start_span("llm_call", start_time=self.started_ns)
+        # The empty context makes it a trace of its own. Otherwise a caller of our API could choose
+        # the trace id, as soon as web requests are traced too.
+        self.span = tracer.start_span("llm_call", context=Context(), start_time=self.started_ns)
+
+    @property
+    def is_on(self) -> bool:
+        return self.span.is_recording()
 
     @property
     def trace_id(self) -> str | None:
@@ -91,12 +103,36 @@ class CallTrace:
         return format_trace_id(context.trace_id) if context.is_valid else None
 
     def finish(self, call: FinishedCall, content: CallContent, mode: TraceContentMode) -> None:
-        if not self.span.is_recording():
+        if not self.is_on:
             return
         payload = build_trace_payload(call, content, mode)
         self.span.set_attributes(langfuse_attributes(payload, self.started_ns))
         # When the call ended, not when we finished writing it down.
         self.span.end(self.started_ns + call.latency_ms * 1_000_000)
+
+
+class LangfuseSession(requests.Session):
+    """Sends our headers and no others, and treats a redirect as an error."""
+
+    def __init__(self, login: str) -> None:
+        super().__init__()
+        self.trust_env = False  # no proxy or login from the environment
+        self.only_headers = {
+            "Authorization": f"Basic {login}",
+            "Content-Type": "application/x-protobuf",
+            # Without the version, new traces can take ten minutes to appear.
+            "x-langfuse-ingestion-version": "4",
+        }
+
+    def request(self, *args: Any, **kwargs: Any) -> requests.Response:
+        # The exporter adds headers from OTEL_* variables, which can hold the login of another
+        # service.
+        kwargs["headers"] = self.only_headers
+        response = super().request(*args, **kwargs)
+        if 300 <= response.status_code < 400:
+            # The exporter does not follow it, but would count the traces as delivered.
+            raise requests.HTTPError("redirected, so check LANGFUSE_HOST")
+        return response
 
 
 @asynccontextmanager
@@ -114,13 +150,18 @@ async def open_tracer(settings: Settings) -> AsyncIterator[Tracer]:
     login = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
     exporter = OTLPSpanExporter(
         endpoint=f"{settings.langfuse_host.rstrip('/')}/api/public/otel/v1/traces",
-        # Without the version, new traces can take ten minutes to appear.
-        headers={"Authorization": f"Basic {login}", "x-langfuse-ingestion-version": "4"},
+        session=LangfuseSession(login),
+        timeout=SEND_LIMIT,
+        compression=Compression.NoCompression,
     )
     provider = TracerProvider(
         sampler=ALWAYS_ON,
         resource=Resource(
             {"service.name": "ai-platform-api", "langfuse.environment": settings.app_env}
+        ),
+        # Set here, because OTEL_* variables could otherwise cut the prompt or drop facts.
+        span_limits=SpanLimits(
+            max_span_attributes=SpanLimits.UNSET, max_span_attribute_length=SpanLimits.UNSET
         ),
         shutdown_on_exit=False,  # we do it below
     )
@@ -129,4 +170,13 @@ async def open_tracer(settings: Settings) -> AsyncIterator[Tracer]:
     try:
         yield provider.get_tracer("app.llmops")
     finally:
-        await asyncio.to_thread(provider.shutdown)  # sends the rest, and may take seconds
+        # Sends the rest. On its own it would try for 30 seconds, and by then Docker has killed us.
+        # Closing the exporter makes it give up. A request that has started can still run out its
+        # own limit.
+        give_up = threading.Timer(SEND_LIMIT, exporter.shutdown)
+        give_up.daemon = True
+        give_up.start()
+        try:
+            await asyncio.to_thread(provider.shutdown)
+        finally:
+            give_up.cancel()

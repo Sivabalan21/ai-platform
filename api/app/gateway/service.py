@@ -51,8 +51,12 @@ class RunningCall:
     def __post_init__(self) -> None:
         self.started_at = self.clock()
 
+    def keep_for_trace(self, text: str) -> None:
+        if self.trace.is_on:
+            self.answer.append(text)
+
     def text_arrived(self, text: str) -> None:
-        self.answer.append(text)
+        self.keep_for_trace(text)
         if self.first_text_at is None:
             self.first_text_at = self.clock()
 
@@ -110,7 +114,7 @@ class Gateway:
         model, provider = self.find(request.model)
         async with self.recorded(caller, request, model) as call:
             response = await call.retrier.complete(provider, request)
-            call.answer.append(response.text)
+            call.keep_for_trace(response.text)
             call.succeeded(response.usage)
             return response
 
