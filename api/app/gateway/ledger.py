@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
@@ -15,6 +17,9 @@ from app.gateway.types import ErrorKind, Usage
 from app.tenancy.current_org import set_current_org
 
 logger = logging.getLogger(__name__)
+
+WRITE_LIMIT = 5.0  # seconds. The user is waiting for an answer that is already there.
+FINISH_LIMIT = 10.0  # seconds, when the server stops
 
 # Every part of the product that calls a model, so that costs can be split by feature.
 Feature = Literal["gateway_test"]
@@ -48,6 +53,16 @@ class Ledger:
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
         self.writes: set[asyncio.Task[None]] = set()
+        self.running_calls = 0  # each of them will still write a row
+
+    @contextmanager
+    def expect_row(self) -> Iterator[None]:
+        """Around a whole call, so that finish() knows about it before it writes."""
+        self.running_calls += 1
+        try:
+            yield
+        finally:
+            self.running_calls -= 1
 
     async def record(self, call: FinishedCall) -> None:
         """Write in a task of its own, which goes on when the request is cancelled.
@@ -66,7 +81,7 @@ class Ledger:
         try:
             # Not open_tenant_session, which refuses people who were removed from the organization.
             # If that happens during a call, the organization still has to pay for it.
-            async with self.engine.begin() as connection:
+            async with asyncio.timeout(WRITE_LIMIT), self.engine.begin() as connection:
                 await set_current_org(connection, call.caller.org_id)
                 await connection.execute(
                     insert(LlmCall).values(
@@ -87,10 +102,26 @@ class Ledger:
                         ttft_ms=call.ttft_ms,
                     )
                 )
+        except asyncio.CancelledError:
+            logger.error("LLM call is missing from the ledger: %s", call)
+            raise
         except Exception:
             # The numbers are in the log, so that the row can still be added by hand.
             logger.exception("LLM call is missing from the ledger: %s", call)
 
     async def finish(self) -> None:
-        """Wait for the last writes before the database connections close."""
-        await asyncio.gather(*self.writes)
+        """Wait for the last rows before the database connections close.
+
+        A server that is told to stop cancels its requests without waiting for them. So some calls
+        may still be ending, and have not started to write.
+        """
+        try:
+            async with asyncio.timeout(FINISH_LIMIT):
+                while self.running_calls or self.writes:  # noqa: ASYNC110  (two things to wait for)
+                    await asyncio.sleep(0.01)
+        except TimeoutError:
+            logger.error(
+                "Stopped with %d LLM calls and %d ledger rows unfinished",
+                self.running_calls,
+                len(self.writes),
+            )

@@ -58,6 +58,21 @@ class RunningCall:
         if self.status != "succeeded":
             self.status, self.error_kind = "failed", kind
 
+    def finished(self, caller: Caller, name: str, model: Model) -> FinishedCall:
+        ended_at = self.clock() if self.ended_at is None else self.ended_at
+        return FinishedCall(
+            caller=caller,
+            provider=model.provider,
+            model=name,
+            status=self.status,
+            error_kind=self.error_kind,
+            attempts=self.retrier.attempts,
+            usage=self.usage,
+            cost_usd=None if self.usage is None else cost_usd(model, self.usage),
+            latency_ms=self.ms_until(ended_at),
+            ttft_ms=None if self.first_text_at is None else self.ms_until(self.first_text_at),
+        )
+
     def ms_until(self, moment: float) -> int:
         return round((moment - self.started_at) * 1000)
 
@@ -111,33 +126,17 @@ class Gateway:
     ) -> AsyncIterator[RunningCall]:
         """Add one row to the ledger, however the call ends."""
         call = RunningCall(self.clock, self.new_retrier())
-        try:
-            yield call
-        except ProviderError as error:
-            call.failed(error.kind)
-            raise
-        except Exception:
-            call.failed("unknown")
-            raise
-        finally:
-            await self.ledger.record(
-                FinishedCall(
-                    caller=caller,
-                    provider=model.provider,
-                    model=request.model,
-                    status=call.status,
-                    error_kind=call.error_kind,
-                    attempts=call.retrier.attempts,
-                    usage=call.usage,
-                    cost_usd=cost_usd(model, call.usage) if call.usage else None,
-                    latency_ms=call.ms_until(
-                        self.clock() if call.ended_at is None else call.ended_at
-                    ),
-                    ttft_ms=call.ms_until(call.first_text_at)
-                    if call.first_text_at is not None
-                    else None,
-                )
-            )
+        with self.ledger.expect_row():
+            try:
+                yield call
+            except ProviderError as error:
+                call.failed(error.kind)
+                raise
+            except Exception:
+                call.failed("unknown")
+                raise
+            finally:
+                await self.ledger.record(call.finished(caller, request.model, model))
 
 
 @asynccontextmanager

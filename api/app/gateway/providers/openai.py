@@ -123,7 +123,7 @@ class OpenAIProvider:
                 async for chunk in stream:
                     model = chunk.model or model
                     usage = chunk.usage or usage
-                    for choice in chunk.choices:  # empty in the chunk that holds the usage
+                    for choice in chunk.choices or []:  # empty in the chunk with the usage
                         refused = refused or bool(choice.delta.refusal)
                         if choice.delta.content:
                             yield TextDelta(text=choice.delta.content)

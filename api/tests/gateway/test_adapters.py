@@ -447,3 +447,32 @@ async def test_an_unreadable_answer_is_a_provider_error(
         200, text=content, headers={"content-type": "application/json"}
     )
     await call(provider, stream=False)
+
+
+@pytest.mark.parametrize(
+    "content", ["", "<html>Bad gateway</html>", 'event: ping\ndata: {"type": "ping"}\n\n']
+)
+async def test_a_stream_that_ends_before_it_starts(
+    network: Network, provider: Provider, content: str
+) -> None:
+    network.answer = httpx2.Response(
+        200, text=content, headers={"content-type": "text/event-stream"}
+    )
+    events, error = await call(provider, stream=True)
+    assert events == []
+    if content == "":
+        assert error.retryable
+
+
+async def test_anthropic_answer_without_content(network: Network, http: httpx2.AsyncClient) -> None:
+    network.answer = httpx2.Response(200, json=claude_message(content=None))
+    assert (await BUILD["anthropic"](http).complete(REQUEST)).text == ""
+
+
+async def test_the_environment_cannot_send_our_key_elsewhere(
+    network: Network, http: httpx2.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.test")
+    network.answer = httpx2.Response(200, json=claude_message())
+    await BUILD["anthropic"](http).complete(REQUEST)
+    assert network.sent[0].url.host == "api.anthropic.com"

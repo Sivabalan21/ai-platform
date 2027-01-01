@@ -4,7 +4,8 @@ import ast
 from pathlib import Path
 
 APP = Path(__file__).parents[2] / "app"
-ADAPTERS = APP / "gateway" / "providers"
+GATEWAY = APP / "gateway"
+ADAPTERS = GATEWAY / "providers"
 SDKS = {"anthropic", "openai", "ollama", "groq", "google.genai", "litellm", "langchain"}
 
 
@@ -19,18 +20,30 @@ def imported_modules(source: str) -> set[str]:
     return modules
 
 
-def uses_sdk(source: str) -> bool:
+def imports_any(source: str, packages: set[str]) -> bool:
     return any(
-        module == sdk or module.startswith(f"{sdk}.")
+        module == package or module.startswith(f"{package}.")
         for module in imported_modules(source)
-        for sdk in SDKS
+        for package in packages
     )
 
 
-def test_only_the_adapters_import_a_provider_sdk() -> None:
-    files = [file for file in APP.rglob("*.py") if not file.is_relative_to(ADAPTERS)]
+def files_outside(folder: Path) -> list[Path]:
+    files = [file for file in APP.rglob("*.py") if not file.is_relative_to(folder)]
     assert files
-    assert [str(file) for file in files if uses_sdk(file.read_text())] == []
+    return files
+
+
+def test_only_the_adapters_import_a_provider_sdk() -> None:
+    files = files_outside(ADAPTERS)
+    assert [str(file) for file in files if imports_any(file.read_text(), SDKS)] == []
+
+
+def test_only_the_gateway_uses_an_adapter() -> None:
+    """Calling an adapter directly would skip the ledger just like the SDK would."""
+    files = files_outside(GATEWAY)
+    adapters = {"app.gateway.providers"}
+    assert [str(file) for file in files if imports_any(file.read_text(), adapters)] == []
 
 
 def test_the_rule_notices_every_way_to_import() -> None:
@@ -41,5 +54,7 @@ def test_the_rule_notices_every_way_to_import() -> None:
         "from google import genai",
         "def f():\n    import anthropic",
     ):
-        assert uses_sdk(line), line
-    assert not uses_sdk("from app.gateway.providers.openai import OpenAIProvider")
+        assert imports_any(line, SDKS), line
+    own_adapter = "from app.gateway.providers.openai import OpenAIProvider"
+    assert not imports_any(own_adapter, SDKS)
+    assert imports_any(own_adapter, {"app.gateway.providers"})

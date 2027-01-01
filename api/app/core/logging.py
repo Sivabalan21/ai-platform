@@ -47,10 +47,11 @@ def configure_logging(level: str) -> None:
         "authlib",
         "anthropic",
         "openai",
-        "httpx2",
         "httpcore2",
     ):
         logging.getLogger(name).setLevel(max(root.level, logging.INFO))
+    # Already at INFO it logs every URL, and the address of a provider can contain a password.
+    logging.getLogger("httpx2").setLevel(max(root.level, logging.WARNING))
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logger = logging.getLogger(name)
         logger.handlers = []

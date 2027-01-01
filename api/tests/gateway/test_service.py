@@ -3,8 +3,9 @@
 import asyncio
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from decimal import Decimal
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -248,3 +249,33 @@ async def test_a_provider_without_a_key_is_off(engine: AsyncEngine, caller: Call
         await gateway_with(engine, FakeProvider(ANSWER)).complete(
             caller, REQUEST.model_copy(update={"model": "gpt-6-luna"})
         )
+
+
+async def test_shutdown_waits_for_calls_that_are_still_ending(
+    engine: AsyncEngine, caller: Caller
+) -> None:
+    """A server that must stop cancels a request and does not wait for it."""
+    provider = HangingProvider()
+    gateway = gateway_with(engine, provider)
+    request = asyncio.create_task(gateway.complete(caller, REQUEST))
+    await provider.called.wait()
+    request.cancel()
+    await gateway.ledger.finish()  # the request has not even noticed yet
+    assert (await only_row(engine, caller.org_id)).status == "cancelled"
+
+
+class HangingEngine:
+    @asynccontextmanager
+    async def begin(self) -> AsyncIterator[None]:
+        await asyncio.Event().wait()
+        yield
+
+
+async def test_a_database_that_hangs_does_not_hold_back_the_answer(
+    caller: Caller, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("app.gateway.ledger.WRITE_LIMIT", 0.01)
+    gateway = gateway_with(cast(AsyncEngine, HangingEngine()), FakeProvider(ANSWER))
+    async with asyncio.timeout(5):
+        assert await gateway.complete(caller, REQUEST) == ANSWER
+    assert "missing from the ledger" in caplog.text

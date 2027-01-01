@@ -1,6 +1,7 @@
 """Sends a streamed answer to the browser as Server-Sent Events."""
 
 import json
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
@@ -8,6 +9,8 @@ from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app.gateway.types import ProviderError, StreamEvent, TextDelta
+
+logger = logging.getLogger(__name__)
 
 
 def server_sent_event(name: str, data: dict[str, object]) -> str:
@@ -30,10 +33,16 @@ async def to_server_sent_events(
     except ProviderError as error:
         # Too late for an error status: the response began with 200.
         yield server_sent_event("error", {"kind": error.kind})
+    except Exception:
+        logger.exception("LLM stream failed")
+        yield server_sent_event("error", {"kind": "unknown"})
 
 
 class LlmStreamResponse(StreamingResponse):
-    """Closes the model's stream when the browser disconnects, so that we stop paying for it."""
+    """Closes the model's stream when the browser disconnects, so that we stop paying for it.
+
+    This starts with the first text. Somebody who leaves earlier is noticed only then.
+    """
 
     media_type = "text/event-stream"
 

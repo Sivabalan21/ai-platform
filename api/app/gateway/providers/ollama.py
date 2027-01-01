@@ -33,6 +33,7 @@ class Reply(BaseModel):
     message: Text = Text()
     done: bool = False
     done_reason: str | None = None
+    # Missing counts become 0. Local models cost nothing, so that is better than losing the answer.
     prompt_eval_count: int = 0
     eval_count: int = 0
     error: str | None = None

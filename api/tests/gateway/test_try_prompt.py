@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import MutableMapping
+from collections.abc import AsyncGenerator, MutableMapping
 from decimal import Decimal
 from typing import Any
 
@@ -11,7 +11,15 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from app.gateway.retry import Retrier
-from app.gateway.types import CompletionResponse, ErrorKind, ProviderError, Usage
+from app.gateway.streaming import to_server_sent_events
+from app.gateway.types import (
+    CompletionResponse,
+    ErrorKind,
+    ProviderError,
+    StreamEvent,
+    TextDelta,
+    Usage,
+)
 from tests.auth.conftest import LogInAs
 from tests.gateway.fake_provider import BrokenStream, FakeProvider, Outcome
 from tests.tenancy.helpers import Tenants, query
@@ -223,3 +231,14 @@ async def test_requests_that_never_reach_a_provider(
     assert MARKER not in response.text
     assert provider.requests == []
     assert await ledger(tenants, "id") == []
+
+
+async def test_a_bug_in_the_middle_still_ends_with_an_error_event() -> None:
+    async def broken() -> AsyncGenerator[StreamEvent]:
+        raise IndexError(MARKER)
+        yield
+
+    events = "".join(
+        [part async for part in to_server_sent_events(TextDelta(text="Hel"), broken())]
+    )
+    assert read_events(events) == [("text", {"text": "Hel"}), ("error", {"kind": "unknown"})]
