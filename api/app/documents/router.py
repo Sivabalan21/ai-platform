@@ -29,7 +29,13 @@ from app.documents.access import (
     read_access,
 )
 from app.documents.models import Document
-from app.documents.uploads import MAX_FILE_BYTES, FileTooLargeError, storage_key, upload_document
+from app.documents.uploads import (
+    MAX_FILE_BYTES,
+    FileTooLargeError,
+    UploadTooSlowError,
+    storage_key,
+    upload_document,
+)
 from app.projects.projects import NotInProjectError, ProjectNotFoundError
 from app.tenancy.dependencies import TenantSession
 
@@ -39,11 +45,15 @@ UNKNOWN_TYPE = "application/octet-stream"
 # A link keeps working after somebody loses access, so this is how long that can last.
 DOWNLOAD_LIFETIME = timedelta(minutes=5)
 
-# No slashes or control characters, because people will save files under this name.
+# No slashes or control characters, because people will save files under this name. The \u ones are
+# invisible and reverse the reading direction, which can make "x.exe" look like a PDF.
 FileName = Annotated[
     str,
     StringConstraints(
-        strip_whitespace=True, min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f/\\]+$"
+        strip_whitespace=True,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[^\x00-\x1f\x7f-\x9f/\\\u200e\u200f\u202a-\u202e\u2066-\u2069]+$",
     ),
 ]
 
@@ -111,6 +121,8 @@ def document_errors() -> Iterator[None]:
             status.HTTP_413_CONTENT_TOO_LARGE,
             f"The file is larger than {MAX_FILE_BYTES // 1024**2} MB",
         ) from None
+    except UploadTooSlowError:
+        raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "The upload took too long") from None
     except EmptyFileError:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The file is empty") from None
     except ClientDisconnect:

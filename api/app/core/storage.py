@@ -45,8 +45,9 @@ async def in_parts(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     async for chunk in chunks:
         buffer += chunk
         while len(buffer) >= PART_SIZE:
-            yield bytes(buffer[:PART_SIZE])
-            del buffer[:PART_SIZE]
+            part = bytes(buffer[:PART_SIZE])
+            del buffer[:PART_SIZE]  # before the yield, or both copies stay while it is sent
+            yield part
     if buffer:
         yield bytes(buffer)
 

@@ -1,16 +1,21 @@
 """Uploading documents to real object storage (needs `make up`)."""
 
+import asyncio
 import hashlib
 import os
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.auth.context import AuthContext
 from app.core.config import Settings
-from app.core.storage import PART_SIZE, ObjectStorage, open_storage
+from app.core.storage import PART_SIZE, ObjectStorage, StorageError, open_storage
 from app.documents import uploads
 from app.documents.router import clean_mime_type
 from tests.documents.conftest import Bucket
@@ -117,7 +122,9 @@ async def test_empty_file_is_refused(
     await assert_nothing_stored(tenants, bucket)
 
 
-@pytest.mark.parametrize("name", ["", "  ", "../secret", "a\\b", "a\nb", "x" * 256])
+@pytest.mark.parametrize(
+    "name", ["", "  ", "../secret", "a\\b", "a\nb", "x" * 256, "a\u202efdp.exe"]
+)
 async def test_bad_file_names_are_refused(
     client: AsyncClient, documents_url: str, name: str
 ) -> None:
@@ -160,6 +167,86 @@ async def test_losing_access_during_the_upload_leaves_nothing_behind(
     response = await client.post(documents_url, params={"name": "a"}, content=removed_halfway())
 
     assert response.status_code == 403
+    await assert_nothing_stored(tenants, bucket)
+
+
+async def test_project_deleted_during_the_upload_leaves_nothing_behind(
+    tenants: Tenants, client: AsyncClient, bucket: Bucket, documents_url: str
+) -> None:
+    async def deleted_halfway() -> AsyncIterator[bytes]:
+        yield b"first half"
+        await query(tenants.admin_url, "DELETE FROM projects")
+        yield b"second half"
+
+    response = await client.post(documents_url, params={"name": "a"}, content=deleted_halfway())
+
+    assert response.status_code == 404
+    await assert_nothing_stored(tenants, bucket)
+
+
+async def test_failed_cleanup_does_not_hide_the_reason(
+    tenants: Tenants,
+    client: AsyncClient,
+    bucket: Bucket,
+    documents_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fails(self: ObjectStorage, key: str) -> None:
+        raise StorageError
+
+    async def removed_halfway() -> AsyncIterator[bytes]:
+        yield b"x"
+        await query(tenants.admin_url, "DELETE FROM project_members")
+
+    monkeypatch.setattr(ObjectStorage, "delete", fails)
+    response = await client.post(documents_url, params={"name": "a"}, content=removed_halfway())
+
+    assert response.status_code == 403
+
+
+async def test_file_is_kept_when_the_commit_may_have_worked(
+    tenants: Tenants,
+    client: AsyncClient,
+    bucket: Bucket,
+    documents_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Postgres saves the row, but the connection breaks before it can tell us."""
+    real = uploads.open_tenant_session
+    finished = []
+
+    @asynccontextmanager
+    async def answer_lost(engine: AsyncEngine, auth: AuthContext) -> AsyncIterator[AsyncSession]:
+        async with real(engine, auth) as session:
+            yield session
+        finished.append(True)
+        if len(finished) == 2:  # the first one only checks access
+            raise ConnectionError
+
+    monkeypatch.setattr(uploads, "open_tenant_session", answer_lost)
+    response = await client.post(documents_url, params={"name": "a"}, content=b"x")
+
+    assert response.status_code == 500
+    [document_id] = await query(tenants.admin_url, "SELECT id FROM documents")
+    assert await bucket.files() == [f"{tenants.org_a}/{document_id}"]
+
+
+async def test_upload_that_takes_too_long_is_stopped(
+    tenants: Tenants,
+    client: AsyncClient,
+    bucket: Bucket,
+    documents_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(uploads, "UPLOAD_TIMEOUT", timedelta(seconds=1))
+
+    async def stalled() -> AsyncIterator[bytes]:
+        yield b"x" * PART_SIZE
+        await asyncio.sleep(30)
+
+    response = await client.post(documents_url, params={"name": "a"}, content=stalled())
+
+    assert response.status_code == 408
     await assert_nothing_stored(tenants, bucket)
 
 

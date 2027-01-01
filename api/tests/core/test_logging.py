@@ -38,3 +38,15 @@ def test_debug_mode_does_not_log_uploaded_files(level: str, expected: int) -> No
 
     assert logging.getLogger("botocore.endpoint").getEffectiveLevel() == expected
     assert logging.getLogger("aiobotocore").getEffectiveLevel() == expected
+
+
+def test_access_log_leaves_out_the_query_string(capsys: pytest.CaptureFixture[str]) -> None:
+    """It can contain the name of an uploaded file."""
+    configure_logging("INFO")
+
+    logging.getLogger("uvicorn.access").info(
+        '%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "POST", "/documents?name=Layoffs", "1.1", 201
+    )
+
+    line = json.loads(capsys.readouterr().err)
+    assert line["message"] == '127.0.0.1:1 - "POST /documents HTTP/1.1" 201'
