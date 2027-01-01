@@ -16,6 +16,9 @@ PRIVILEGED_FUNCTIONS = {
     "find_join_link",
     "approve_join_request",
     "reject_join_request",
+    "find_google_user",
+    "link_google_account",
+    "accept_google_invite",
 }
 IN_PUBLIC_SCHEMA = "pronamespace = 'public'::regnamespace AND prosecdef"
 
@@ -46,11 +49,15 @@ def test_privileged_functions_are_locked_down(migrated_database: str) -> None:
         "INSERT INTO user_credentials (user_id, password_hash) VALUES (gen_random_uuid(), 'x')",
         "UPDATE user_credentials SET password_hash = 'x'",
         "DELETE FROM user_credentials",
+        "SELECT * FROM google_accounts",
+        "INSERT INTO google_accounts (subject, user_id) VALUES ('x', gen_random_uuid())",
+        "UPDATE google_accounts SET subject = 'x'",
+        "DELETE FROM google_accounts",
         "SELECT password_hash FROM join_requests",
         "UPDATE join_requests SET password_hash = 'x'",
         "UPDATE join_requests SET status = 'approved'",
     ],
 )
-def test_app_user_cannot_touch_password_hashes(app_url: str, statement: str) -> None:
+def test_app_user_cannot_touch_what_people_log_in_with(app_url: str, statement: str) -> None:
     with pytest.raises(ProgrammingError, match="permission denied"):
         run_as_app(app_url, ORG_A, statement)

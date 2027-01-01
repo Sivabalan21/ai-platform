@@ -39,8 +39,8 @@ def configure_logging(level: str) -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level)
-    # In debug mode these log request bodies, which are the contents of uploaded documents.
-    for name in ("botocore", "aiobotocore"):
+    # In debug mode these log the contents of uploaded documents, and secrets of Google logins.
+    for name in ("botocore", "aiobotocore", "authlib"):
         logging.getLogger(name).setLevel(max(root.level, logging.INFO))
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logger = logging.getLogger(name)

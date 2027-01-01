@@ -135,7 +135,9 @@ async def accept(body: AcceptInviteRequest, engine: EngineDep) -> AcceptInviteRe
         )
     except InvalidInviteError:
         raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "This invite is not valid. Ask for a new one"
+            status.HTTP_400_BAD_REQUEST,
+            "This invite is not valid. If you log in with Google, accept it that way. "
+            "Otherwise ask for a new one",
         ) from None
     except WrongPasswordError:
         raise HTTPException(

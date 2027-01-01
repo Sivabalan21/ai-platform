@@ -24,6 +24,7 @@ TABLES = {
     "project_members",
     "documents",
     "document_readers",
+    "google_accounts",
 }
 
 

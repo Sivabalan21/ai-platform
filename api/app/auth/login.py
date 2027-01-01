@@ -73,6 +73,13 @@ async def log_in(
     org_id: UUID | None,
 ) -> TokenPair:
     user_id = await check_password(engine, email, password)
+    return await start_login(engine, secret_key, user_id=user_id, org_id=org_id)
+
+
+async def start_login(
+    engine: AsyncEngine, secret_key: SecretStr, *, user_id: UUID, org_id: UUID | None
+) -> TokenPair:
+    """Give tokens to a person who has already proved who they are."""
     async with engine.begin() as connection:
         rows = await connection.execute(LIST_ORGANIZATIONS, {"user_id": user_id})
         organizations = [OrganizationChoice(id=row.org_id, name=row.name) for row in rows]

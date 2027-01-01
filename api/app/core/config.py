@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     s3_access_key: SecretStr
     s3_secret_key: SecretStr
     s3_bucket: str
+    # Google login is off while the first two are empty.
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    # Must match a redirect URI that is registered at Google exactly.
+    google_redirect_url: str = "http://localhost:8000/auth/google/callback"
 
     @field_validator("log_level", mode="before")
     @classmethod
