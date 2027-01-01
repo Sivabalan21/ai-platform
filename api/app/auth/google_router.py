@@ -1,5 +1,6 @@
 """Routes for logging in with Google."""
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated, Literal, cast
@@ -24,6 +25,7 @@ from app.auth.google import (
     create_ticket,
     find_linked_user,
     has_password_account,
+    is_for_invite,
     link_account,
     read_answer,
     read_ticket,
@@ -39,6 +41,8 @@ from app.auth.login import (
 )
 from app.auth.router import TokenResponse, token_response
 from app.core.dependencies import EngineDep, RedisDep, SettingsDep
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth/google", tags=["auth"])
 
@@ -67,11 +71,13 @@ def google_errors() -> Iterator[None]:
     """Turn the errors of the Google functions into responses."""
     try:
         yield
-    except GoogleLoginFailedError:
+    except GoogleLoginFailedError as error:
+        logger.warning("google login failed: %s", error)
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "Google login did not work. Please start again"
         ) from None
-    except GoogleUnavailableError:
+    except GoogleUnavailableError as error:
+        logger.warning("google is not available: %s", error)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "Google cannot be reached, try again later"
         ) from None
@@ -118,9 +124,10 @@ async def google_login(
     request: Request, google: GoogleDep, settings: SettingsDep, for_invite: bool = False
 ) -> RedirectResponse:
     """Open this in a browser. With for_invite, the login ends with a ticket for the invite."""
-    request.session["for_invite"] = for_invite
     with google_errors():
-        return await redirect_to_google(google, request, settings.google_redirect_url)
+        return await redirect_to_google(
+            google, request, settings.google_redirect_url, for_invite=for_invite
+        )
 
 
 @router.get("/callback")
@@ -135,17 +142,19 @@ async def google_callback(
     """Google sends the browser here. Answers with our tokens, or with 409 and the next step."""
     with google_errors():
         person = await read_answer(google, request)
-        for_invite = request.session.pop("for_invite", False)
         user_id = await find_linked_user(engine, person)
         if user_id is None and await has_password_account(engine, person):
             raise one_more_step("enter_password", await create_ticket(redis, person))
-        if user_id is None or for_invite:
+        if user_id is None or is_for_invite(request):
             raise one_more_step("accept_invite", await create_ticket(redis, person))
         try:
             tokens = await start_login(engine, settings.secret_key, user_id=user_id, org_id=None)
         except ChooseOrganizationError as choice:
             ticket = await create_ticket(redis, person)
             raise one_more_step("choose_organization", ticket, choice.organizations) from None
+        except NotAMemberError:  # removed from their last organization, so only an invite helps
+            ticket = await create_ticket(redis, person)
+            raise one_more_step("accept_invite", ticket) from None
     return token_response(tokens, response)
 
 
@@ -206,6 +215,10 @@ async def google_link(
         except ChooseOrganizationError as choice:
             # The link is saved, so the same ticket now works for choosing.
             raise one_more_step("choose_organization", ticket, choice.organizations) from None
+        except NotAMemberError:
+            if body.organization_id is not None:
+                raise
+            raise one_more_step("accept_invite", ticket) from None
         await use_up_ticket(redis, ticket)
     return token_response(tokens, response)
 

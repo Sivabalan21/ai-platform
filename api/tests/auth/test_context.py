@@ -88,7 +88,7 @@ async def test_forged_or_expired_tokens_are_refused(
         "no signature": jwt.encode(good, None, algorithm="none"),
         "another algorithm": jwt.encode(good, key * 2, algorithm="HS512"),
         "edited company": f"{header}.{payload}.{signature}",
-        "expired": jwt.encode(good | {"exp": now - timedelta(seconds=1)}, key, algorithm="HS256"),
+        "expired": jwt.encode(good | {"exp": now - timedelta(seconds=30)}, key, algorithm="HS256"),
         "no expiry": jwt.encode(without("exp"), key, algorithm="HS256"),
         "no company": jwt.encode(without("org_id"), key, algorithm="HS256"),
         "company is not an id": jwt.encode(good | {"org_id": "acme-a"}, key, algorithm="HS256"),
@@ -100,6 +100,21 @@ async def test_forged_or_expired_tokens_are_refused(
     assert (await get_me(client, jwt.encode(good, key, algorithm="HS256"))).status_code == 200
     statuses = {name: (await get_me(client, token)).status_code for name, token in refused.items()}
     assert statuses == dict.fromkeys(refused, 401)
+
+
+async def test_small_clock_difference_is_accepted(
+    tenants: Tenants, client: AsyncClient, settings: Settings, dana: UUID
+) -> None:
+    async def status(**times: datetime) -> int:
+        claims = {"sub": str(dana), "org_id": str(tenants.org_a), **times}
+        key = settings.secret_key.get_secret_value()
+        return (await get_me(client, jwt.encode(claims, key, algorithm="HS256"))).status_code
+
+    now = datetime.now(UTC)
+    later = now + timedelta(minutes=5)
+    assert await status(iat=now + timedelta(seconds=5), exp=later) == 200
+    assert await status(iat=now + timedelta(seconds=60), exp=later) == 401
+    assert await status(iat=now, exp=now - timedelta(seconds=3)) == 200
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Basic YTpi"}, {"Authorization": "x"}])

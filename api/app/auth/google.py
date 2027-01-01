@@ -33,12 +33,32 @@ LINK_GOOGLE_ACCOUNT = text("SELECT link_google_account(:subject, :user_id, :emai
 ACCEPT_GOOGLE_INVITE = text("SELECT accept_google_invite(:token_hash, :subject, :email, :name)")
 
 
+# Anybody can put any text after "?error=" in our callback URL, so log only codes we know.
+KNOWN_ERROR_CODES = (
+    "access_denied",  # the person cancelled
+    "bad_signature",
+    "expired_token",  # also when our clock is wrong
+    "invalid_claim",
+    "invalid_client",  # our client id or secret is wrong
+    "invalid_grant",
+    "invalid_id_token",
+    "invalid_request",
+    "mismatching_state",  # expired, or started in another browser
+    "redirect_uri_mismatch",
+    "server_error",
+    "temporarily_unavailable",
+    "unauthorized_client",
+)
+INVITE_STATE = "invite."
+
+
 class GoogleLoginFailedError(Exception):
-    """Cancelled, expired, or an answer that is not from Google. Callers need not say which."""
+    """Cancelled, expired, or an answer that is not from Google. Its text is safe to log, but
+    callers need not say which."""
 
 
 class GoogleUnavailableError(Exception):
-    """Google cannot be reached."""
+    """Google cannot be reached. Its text is safe to log."""
 
 
 class EmailNotVerifiedError(Exception):
@@ -96,15 +116,33 @@ def create_google_client(
     return client
 
 
+def failure_reason(error: Exception) -> str:
+    """The kind of error. The full text can contain what somebody put in the URL."""
+    kind = type(error).__name__
+    if isinstance(error, AuthlibBaseError) and error.error in KNOWN_ERROR_CODES:
+        return f"{kind} {error.error}"
+    return kind
+
+
 async def redirect_to_google(
-    client: StarletteOAuth2App, request: Request, redirect_url: str
+    client: StarletteOAuth2App, request: Request, redirect_url: str, *, for_invite: bool
 ) -> RedirectResponse:
     """Send the browser to Google. redirect_url is where Google sends it back to."""
+    # Google returns the state unchanged, and Authlib refuses one that this browser did not start.
+    # So each open tab can carry its own purpose in it.
+    state = (INVITE_STATE if for_invite else "") + secrets.token_urlsafe(32)
     try:
         # Without select_account, a person with several Google accounts may not get to choose.
-        return await client.authorize_redirect(request, redirect_url, prompt="select_account")
-    except (httpx2.HTTPError, ValueError):  # ValueError: the answer was not JSON
-        raise GoogleUnavailableError from None
+        return await client.authorize_redirect(
+            request, redirect_url, prompt="select_account", state=state
+        )
+    except (httpx2.HTTPError, ValueError) as error:  # ValueError: the answer was not JSON
+        raise GoogleUnavailableError(failure_reason(error)) from None
+
+
+def is_for_invite(request: Request) -> bool:
+    """Call this after read_answer, which checks the state."""
+    return request.query_params.get("state", "").startswith(INVITE_STATE)
 
 
 def clean_name(name: object, email: str) -> str:
@@ -121,13 +159,17 @@ async def read_answer(client: StarletteOAuth2App, request: Request) -> GooglePer
     """
     try:
         token = await client.authorize_access_token(request)
-    except AuthlibBaseError:
-        raise GoogleLoginFailedError from None
-    except (httpx2.HTTPError, ValueError):  # ValueError: the answer was not JSON
-        raise GoogleUnavailableError from None
+    except AuthlibBaseError as error:
+        reason = failure_reason(error)
+        if "error" in request.query_params:
+            # Anybody can open such a URL, so it must not look like an answer from Google itself.
+            reason = f"the callback URL said {reason}"
+        raise GoogleLoginFailedError(reason) from None
+    except (httpx2.HTTPError, ValueError) as error:  # ValueError: the answer was not JSON
+        raise GoogleUnavailableError(failure_reason(error)) from None
     claims = token.get("userinfo")  # set only when there was an ID token
     if not claims:
-        raise GoogleLoginFailedError
+        raise GoogleLoginFailedError("no ID token")
     if claims.get("email_verified") is not True or not claims.get("email"):
         raise EmailNotVerifiedError
     email = normalize_email(claims["email"])

@@ -1,6 +1,7 @@
 """Object storage for files: MinIO locally, and anything else that speaks the S3 API."""
 
 import logging
+import re
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
@@ -24,11 +25,20 @@ PART_SIZE = 8 * 1024 * 1024  # S3 needs at least 5 MB for every part except the 
 
 
 class StorageError(Exception):
-    """Object storage refused the request or cannot be reached."""
+    """Object storage refused the request or cannot be reached. Its text is safe to log."""
 
 
 class EmptyFileError(Exception):
     """The file has no content."""
+
+
+def failure_reason(error: BotoCoreError | ClientError) -> str:
+    """The kind of error, such as "ClientError AccessDenied". The full text can contain URLs."""
+    kind = type(error).__name__
+    if isinstance(error, ClientError):
+        code = str(error.response.get("Error", {}).get("Code", ""))
+        return f"{kind} {code if re.fullmatch('[A-Za-z0-9]{1,64}', code) else 'with unknown code'}"
+    return kind
 
 
 @contextmanager
@@ -36,7 +46,7 @@ def storage_errors() -> Iterator[None]:
     try:
         yield
     except (BotoCoreError, ClientError) as error:
-        raise StorageError from error
+        raise StorageError(failure_reason(error)) from error
 
 
 async def in_parts(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
@@ -45,9 +55,11 @@ async def in_parts(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     async for chunk in chunks:
         buffer += chunk
         while len(buffer) >= PART_SIZE:
-            part = bytes(buffer[:PART_SIZE])
+            with memoryview(buffer) as view:  # slicing the buffer itself would make a second copy
+                part = bytes(view[:PART_SIZE])
             del buffer[:PART_SIZE]  # before the yield, or both copies stay while it is sent
             yield part
+            del part  # or it stays in memory while the next one arrives
     if buffer:
         yield bytes(buffer)
 
@@ -58,7 +70,7 @@ class ObjectStorage:
         self._bucket = bucket
 
     async def upload(self, key: str, chunks: AsyncIterator[bytes]) -> None:
-        """Store a file while it arrives. Only about one part is in memory at a time.
+        """Store a file while it arrives. About two parts are in memory at a time.
 
         The file appears under its key only when the last step succeeds.
         """
@@ -77,6 +89,7 @@ class ObjectStorage:
                         PartNumber=number,
                         Body=data,
                     )
+                del data  # before waiting for the next part
                 parts.append({"PartNumber": number, "ETag": part["ETag"]})
             if not parts:
                 raise EmptyFileError
