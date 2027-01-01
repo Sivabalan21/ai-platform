@@ -1,23 +1,27 @@
 """The database session for request handlers, limited to the caller's organization."""
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.auth.context import AuthDep, not_authenticated
+from app.auth.context import AuthContext, AuthDep, not_authenticated
 from app.core.dependencies import EngineDep
 from app.tenancy.current_org import set_current_org
 from app.tenancy.models import Membership
 
 
-async def get_tenant_session(engine: EngineDep, auth: AuthDep) -> AsyncIterator[AsyncSession]:
-    """Run the handler in one transaction.
+@asynccontextmanager
+async def open_tenant_session(
+    engine: AsyncEngine, auth: AuthContext
+) -> AsyncIterator[AsyncSession]:
+    """One transaction in the caller's organization, which rolls back after an error.
 
-    It rolls back only when the handler raises. Returning an error response still commits.
-    The session ends with the handler, so streamed responses and background tasks cannot use it.
+    Most routes use TenantSession below. Use this directly only when a request must not keep
+    a database connection the whole time, such as an upload.
     """
     # close_resets_only=False makes later use an error. By default the session would reopen without
     # a tenant and quietly find no rows.
@@ -32,6 +36,16 @@ async def get_tenant_session(engine: EngineDep, auth: AuthDep) -> AsyncIterator[
         )
         if await session.scalar(membership) is None:
             raise not_authenticated()
+        yield session
+
+
+async def get_tenant_session(engine: EngineDep, auth: AuthDep) -> AsyncIterator[AsyncSession]:
+    """Run the handler in one transaction.
+
+    It rolls back only when the handler raises. Returning an error response still commits.
+    The session ends with the handler, so streamed responses and background tasks cannot use it.
+    """
+    async with open_tenant_session(engine, auth) as session:
         yield session
 
 

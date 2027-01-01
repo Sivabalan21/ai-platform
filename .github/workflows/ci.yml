@@ -80,4 +80,9 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
           PGDATABASE: platform
+      # Not a service above, because MinIO needs a start command. This also tests its setup script.
+      - name: Start object storage
+        run: |
+          docker compose -f infra/docker-compose.yml up -d --wait minio
+          docker compose -f infra/docker-compose.yml run --rm --no-deps minio-init
       - run: make test

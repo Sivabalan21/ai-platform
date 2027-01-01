@@ -21,6 +21,17 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(entry)
 
 
+class WithoutQueryString(logging.Filter):
+    """Uvicorn logs the whole URL, and ours can contain private data such as file names."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                arg.partition("?")[0] if isinstance(arg, str) else arg for arg in record.args
+            )
+        return True
+
+
 def configure_logging(level: str) -> None:
     """Send every log line, including Uvicorn's, through the JSON formatter."""
     handler = logging.StreamHandler()
@@ -28,7 +39,11 @@ def configure_logging(level: str) -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level)
+    # In debug mode these log request bodies, which are the contents of uploaded documents.
+    for name in ("botocore", "aiobotocore"):
+        logging.getLogger(name).setLevel(max(root.level, logging.INFO))
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logger = logging.getLogger(name)
         logger.handlers = []
         logger.propagate = True
+    logging.getLogger("uvicorn.access").filters = [WithoutQueryString()]

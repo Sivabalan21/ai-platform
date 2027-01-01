@@ -15,7 +15,7 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import iter_route_contexts
 from httpx import AsyncClient
 
-from app.auth.permissions import PermissionCheck, load_permission_file
+from app.auth.permissions import BriefPermissionCheck, PermissionCheck, load_permission_file
 from tests.auth.conftest import LogInAs
 
 # Usable without logging in.
@@ -52,7 +52,8 @@ def find_permissions(dependant: Dependant | None) -> frozenset[str]:
     """Collect the required permissions, including those of nested dependencies."""
     if dependant is None:
         return frozenset()
-    own = {dependant.call.permission} if isinstance(dependant.call, PermissionCheck) else set()
+    checks = (PermissionCheck, BriefPermissionCheck)
+    own = {dependant.call.permission} if isinstance(dependant.call, checks) else set()
     return frozenset(own).union(*(find_permissions(child) for child in dependant.dependencies))
 
 

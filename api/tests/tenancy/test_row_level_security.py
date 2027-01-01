@@ -53,6 +53,10 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
     )
 
     assert set(writable) == {
+        "document_readers DELETE",
+        "document_readers INSERT",
+        "documents INSERT",
+        "documents UPDATE",  # access only
         "invites DELETE",
         "invites INSERT",
         "invites UPDATE",  # everything except accepted_at, email and org_id
@@ -63,6 +67,11 @@ def test_app_user_has_only_the_listed_write_grants(migrated_database: str) -> No
         "join_requests INSERT",
         "memberships DELETE",
         "memberships UPDATE",  # role_id only
+        "project_members DELETE",
+        "project_members INSERT",
+        "projects DELETE",
+        "projects INSERT",
+        "projects UPDATE",  # name only
         "refresh_token_families INSERT",
         "refresh_token_families UPDATE",  # revoked_at only
         "refresh_tokens INSERT",

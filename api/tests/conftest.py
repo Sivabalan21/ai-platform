@@ -30,6 +30,10 @@ def settings() -> Settings:
         database_url=SecretStr(database_url),
         redis_url=SecretStr(redis_url),
         secret_key=SecretStr("test-only-key-" * 3),
+        s3_endpoint=os.environ.get("S3_ENDPOINT", "http://localhost:9000"),
+        s3_access_key=SecretStr(os.environ.get("S3_ACCESS_KEY", "documents_user")),
+        s3_secret_key=SecretStr(os.environ.get("S3_SECRET_KEY", "documents_password")),
+        s3_bucket=os.environ.get("S3_BUCKET", "documents"),
     )
 
 
