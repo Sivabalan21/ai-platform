@@ -5,16 +5,8 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 
-from tests.documents.conftest import Bucket
 from tests.projects.conftest import LogIn
 from tests.tenancy.helpers import Tenants, query
-
-
-@pytest.fixture
-async def document(client: AsyncClient, bucket: Bucket, documents_url: str) -> str:
-    """URL of a document uploaded by Ben. The client stays logged in as Ben."""
-    uploaded = await client.post(documents_url, params={"name": "plan.txt"}, content=b"x")
-    return f"/documents/{uploaded.json()['id']}"
 
 
 async def visible(client: AsyncClient, document: str) -> tuple[int, int]:

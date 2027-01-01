@@ -3,7 +3,9 @@
 import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
+from datetime import timedelta
 from typing import TYPE_CHECKING, Annotated, cast
+from urllib.parse import quote
 
 from aiobotocore.config import AioConfig
 from aiobotocore.session import get_session
@@ -102,6 +104,26 @@ class ObjectStorage:
         """Delete a file. It is not an error if there is none."""
         with storage_errors():
             await self._client.delete_object(Bucket=self._bucket, Key=key)
+
+    async def sign_download(self, key: str, *, file_name: str, lifetime: timedelta) -> str:
+        """Return a link that downloads this one file until it expires.
+
+        Anybody who has the link can use it, so check access first and never log it. This only
+        calculates a signature. It does not contact the storage or check that the file exists.
+        """
+        # "attachment" makes browsers save the file. Showing it could run scripts in an HTML file.
+        # Quoting keeps special characters in the name from changing the header.
+        disposition = f"attachment; filename*=UTF-8''{quote(file_name, safe='')}"
+        with storage_errors():
+            return await self._client.generate_presigned_url(
+                "get_object",
+                Params={
+                    "Bucket": self._bucket,
+                    "Key": key,
+                    "ResponseContentDisposition": disposition,
+                },
+                ExpiresIn=int(lifetime.total_seconds()),
+            )
 
 
 @asynccontextmanager

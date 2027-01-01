@@ -63,3 +63,10 @@ async def documents_url(client: AsyncClient, log_in: LogIn) -> str:  # noqa: F81
     await log_in("Ben")
     project = (await client.post("/projects", json={"name": "Website"})).json()
     return f"/projects/{project['id']}/documents"
+
+
+@pytest.fixture
+async def document(client: AsyncClient, bucket: Bucket, documents_url: str) -> str:  # noqa: F811
+    """URL of a document uploaded by Ben. The client stays logged in as Ben."""
+    uploaded = await client.post(documents_url, params={"name": "plan.txt"}, content=b"x")
+    return f"/documents/{uploaded.json()['id']}"

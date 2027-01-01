@@ -3,11 +3,11 @@
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from starlette.requests import ClientDisconnect
@@ -29,13 +29,15 @@ from app.documents.access import (
     read_access,
 )
 from app.documents.models import Document
-from app.documents.uploads import MAX_FILE_BYTES, FileTooLargeError, upload_document
+from app.documents.uploads import MAX_FILE_BYTES, FileTooLargeError, storage_key, upload_document
 from app.projects.projects import NotInProjectError, ProjectNotFoundError
 from app.tenancy.dependencies import TenantSession
 
 router = APIRouter(tags=["documents"])
 
 UNKNOWN_TYPE = "application/octet-stream"
+# A link keeps working after somebody loses access, so this is how long that can last.
+DOWNLOAD_LIFETIME = timedelta(minutes=5)
 
 # No slashes or control characters, because people will save files under this name.
 FileName = Annotated[
@@ -58,6 +60,11 @@ class DocumentResponse(BaseModel):
     uploaded_by: UUID | None  # empty when that account was deleted
     created_at: datetime
     access: Access
+
+
+class DownloadResponse(BaseModel):
+    url: str
+    expires_at: datetime
 
 
 class DocumentAccess(RequestBody):
@@ -183,6 +190,29 @@ async def get_document(
     with document_errors():
         document = await find_readable_document(session, auth, document_id)
     return DocumentResponse.model_validate(document)
+
+
+@router.get(
+    "/documents/{document_id}/download", dependencies=[require_permission("documents:read")]
+)
+async def get_download_link(
+    document_id: UUID,
+    auth: AuthDep,
+    session: TenantSession,
+    storage: StorageDep,
+    response: Response,
+) -> DownloadResponse:
+    """A link for downloading the file directly from storage. Do not send our token with it."""
+    expires_at = datetime.now(UTC) + DOWNLOAD_LIFETIME
+    with document_errors():
+        document = await find_readable_document(session, auth, document_id)
+        url = await storage.sign_download(
+            storage_key(document.org_id, document.id),
+            file_name=document.name,
+            lifetime=DOWNLOAD_LIFETIME,
+        )
+    response.headers["Cache-Control"] = "no-store"  # the link works like a password
+    return DownloadResponse(url=url, expires_at=expires_at)
 
 
 @router.get("/documents/{document_id}/access", dependencies=[require_permission("documents:write")])
