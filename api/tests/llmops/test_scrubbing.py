@@ -49,6 +49,7 @@ def test_known_formats_are_removed(secret: str) -> None:
         (f"KEY_sk-{LETTERS}", f"KEY_{REDACTED}"),
         (f"key:\\nsk-{LETTERS}", f"key:\\n{REDACTED}"),
         (f"\\tghp_{LETTERS}", f"\\t{REDACTED}"),
+        (f"\\rsk-{LETTERS}", f"\\r{REDACTED}"),
         (f"a%20sk-{LETTERS}", f"a%20{REDACTED}"),
         (f"x%3Dghp_{LETTERS}", f"x%3D{REDACTED}"),
         (f"\\nBearer {LETTERS}", f"\\nBearer {REDACTED}"),

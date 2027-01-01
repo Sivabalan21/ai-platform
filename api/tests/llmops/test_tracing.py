@@ -294,7 +294,7 @@ async def test_half_of_a_character_pair_is_replaced(
     )
     gateway = gateway_with(answer, engine, traces, "full")
     assert [event async for event in gateway.stream(caller, REQUEST)]
-    assert attribute(only_trace(traces), "output") == "answer ?"
+    assert attribute(only_trace(traces), "output") == "answer \N{REPLACEMENT CHARACTER}"
 
 
 async def test_a_cancelled_write_is_logged_and_traced_without_text(

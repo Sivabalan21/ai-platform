@@ -138,7 +138,8 @@ class AnthropicProvider:
                         if event.type == "message_start":
                             model, usage = event.message.model, event.message.usage
                         elif event.type == "content_block_delta":
-                            text = event.delta.text if event.delta.type == "text_delta" else ""
+                            if event.delta.type == "text_delta":
+                                text += event.delta.text  # fails for None, unlike "="
                         elif event.type == "message_delta" and usage is not None:
                             stop_reason = event.delta.stop_reason
                             usage = add_final_counts(usage, event.usage)

@@ -9,6 +9,7 @@ from app.gateway.types import (
     ProviderError,
     TextDelta,
     Usage,
+    replace_broken_characters,
 )
 
 MARKER = "private-customer-text"
@@ -58,3 +59,16 @@ def test_cache_tokens_are_part_of_the_input() -> None:
 )
 def test_only_temporary_errors_are_retryable(kind: ErrorKind, retryable: bool) -> None:
     assert ProviderError("fake", kind).retryable is retryable
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Hi \N{WAVING HAND SIGN}", "Hi \N{WAVING HAND SIGN}"),
+        ("\ud83d" + "\udc4b", "\N{WAVING HAND SIGN}"),  # two pieces of a stream, put together
+        ("\ud83d!", "\N{REPLACEMENT CHARACTER}!"),
+        ("", ""),
+    ],
+)
+def test_only_lone_halves_of_a_character_are_replaced(text: str, expected: str) -> None:
+    assert replace_broken_characters(text) == expected

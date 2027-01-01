@@ -471,6 +471,7 @@ INCOMPLETE: list[tuple[str, Any]] = [
     ("openai", gpt_completion({"content": MARKER}) | {"usage": {}}),
     ("openai", gpt_completion({}) | {"choices": [{"index": 0, "message": None}]}),
     ("openai", gpt_completion({}) | {"choices": [MARKER]}),
+    ("openai", gpt_completion({}) | {"choices": {MARKER: 1}}),
     ("openai", [MARKER]),
     ("ollama", OLLAMA_END | {"message": None}),
     ("ollama", [MARKER]),
@@ -489,9 +490,15 @@ async def test_missing_fields_are_a_provider_error(
     _, error = await call(BUILD[name](http), stream=False)
     assert error.kind == "unknown"
     assert MARKER not in caplog.text
+    if name != "ollama":  # its answers are checked as a whole instead
+        [record] = caplog.records
+        assert "Could not read the answer" in record.message
+        assert record.exc_info  # says where, in case the mistake is ours
 
 
+NO_TEXT = {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": None}}
 INCOMPLETE_STREAMS: list[tuple[str, list[dict[str, Any]]]] = [
+    ("anthropic", [*claude_stream()[:3], NO_TEXT, *claude_stream()[4:]]),  # the rest is complete
     ("anthropic", [{"type": "message_start"}]),
     ("anthropic", [{"type": "message_start", "message": None}]),
     ("anthropic", [*claude_stream(finished=False), {"type": "content_block_delta", "index": 0}]),
@@ -519,7 +526,7 @@ async def test_half_of_a_character_is_replaced(network: Network, http: httpx2.As
     broken = json.dumps(gpt_completion({"content": "Good\ud83d"}))
     network.answer = httpx2.Response(200, text=broken, headers={"content-type": "application/json"})
     response = await BUILD["openai"](http).complete(REQUEST)
-    assert response.text == "Good?"
+    assert response.text == "Good\N{REPLACEMENT CHARACTER}"
     assert response.model_dump_json()
 
 

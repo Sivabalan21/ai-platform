@@ -102,7 +102,7 @@ class OpenAIProvider:
             with reading_answer(NAME):
                 if not completion.choices:
                     raise ProviderError(NAME, "unknown")
-                choice = completion.choices[0]
+                choice = next(iter(completion.choices))
                 return CompletionResponse(
                     text=choice.message.content or "",
                     model=completion.model,

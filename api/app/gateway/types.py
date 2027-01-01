@@ -25,8 +25,8 @@ RETRYABLE: frozenset[ErrorKind] = frozenset({"rate_limited", "timeout", "unavail
 
 def replace_broken_characters(text: str) -> str:
     """A model can send half of a character, such as half of an emoji. Nobody could store or send
-    a text that contains one."""
-    return text.encode(errors="replace").decode()
+    a text that contains one. Two halves that belong together are joined."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 class GatewayModel(BaseModel):
