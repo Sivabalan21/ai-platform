@@ -21,6 +21,7 @@ from app.core.errors import invalid_request
 from app.core.logging import configure_logging
 from app.core.storage import open_storage
 from app.documents.router import router as documents_router
+from app.gateway.router import router as gateway_router
 from app.gateway.service import open_gateway
 from app.health.router import router as health_router
 from app.projects.router import router as projects_router
@@ -70,4 +71,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(join_router)
     app.include_router(projects_router)
     app.include_router(documents_router)
+    app.include_router(gateway_router)
     return app

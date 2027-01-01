@@ -10,6 +10,7 @@ permissions:
   projects:write: Create, edit and delete projects
   documents:read: Open documents, if the document's own access list allows it
   documents:write: Upload, edit and delete documents
+  gateway:test: Try a prompt against any AI model, which costs money
 
 roles:
   admin:
@@ -21,6 +22,7 @@ roles:
     - projects:write
     - documents:read
     - documents:write
+    - gateway:test
   engineer:
     - members:read
     - projects:read
