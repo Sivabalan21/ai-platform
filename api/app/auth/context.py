@@ -1,6 +1,7 @@
 """The authenticated caller, taken from the access token of the request."""
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -15,6 +16,11 @@ from app.core.dependencies import SettingsDep
 # Reads "Authorization: Bearer <token>", and adds the Authorize button to /docs.
 # auto_error is off so that every failure gets the same answer from us.
 BearerDep = Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))]
+
+
+# Clocks of two servers are never exactly equal, and a clock can be set back a little. Without this,
+# a new token can look as if it was made in the future.
+CLOCK_DIFFERENCE = timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,7 @@ def read_access_token(secret_key: SecretStr, token: str) -> AuthContext:
             # Fixed here. A token must not choose how it is checked: it could say "none".
             algorithms=[ALGORITHM],
             options={"require": ["exp", "sub", "org_id"]},
+            leeway=CLOCK_DIFFERENCE,
         )
         return AuthContext(user_id=UUID(claims["sub"]), org_id=UUID(claims["org_id"]))
     except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError):

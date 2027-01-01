@@ -1,5 +1,6 @@
 """Routes for documents."""
 
+import logging
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -8,7 +9,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from sqlalchemy import select
 from starlette.requests import ClientDisconnect
 
@@ -39,22 +47,34 @@ from app.documents.uploads import (
 from app.projects.projects import NotInProjectError, ProjectNotFoundError
 from app.tenancy.dependencies import TenantSession
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["documents"])
 
 UNKNOWN_TYPE = "application/octet-stream"
 # A link keeps working after somebody loses access, so this is how long that can last.
 DOWNLOAD_LIFETIME = timedelta(minutes=5)
 
+
+def refuse_folder_name(name: str) -> str:
+    if name in {".", ".."}:  # these mean "this folder" and "the folder above"
+        raise ValueError("not a file name")
+    return name
+
+
 # No slashes or control characters, because people will save files under this name. The \u ones are
-# invisible and reverse the reading direction, which can make "x.exe" look like a PDF.
+# invisible. Some reverse the reading direction, which can make "x.exe" look like a PDF, and others
+# start a new line or make two different names look the same. The list is not complete: U+200C and
+# U+200D are also invisible, but Persian, Hindi and emoji need them.
 FileName = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True,
         min_length=1,
         max_length=255,
-        pattern=r"^[^\x00-\x1f\x7f-\x9f/\\\u200e\u200f\u202a-\u202e\u2066-\u2069]+$",
+        pattern=r"^[^\x00-\x1f\x7f-\x9f/\\\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]+$",
     ),
+    AfterValidator(refuse_folder_name),
 ]
 
 
@@ -128,6 +148,7 @@ def document_errors() -> Iterator[None]:
     except ClientDisconnect:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The upload was interrupted") from None
     except StorageError as error:
+        logger.warning("file storage failed: %s", error)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "File storage is not available, try again later"
         ) from error
@@ -136,7 +157,8 @@ def document_errors() -> Iterator[None]:
 def clean_mime_type(content_type: str | None) -> str:
     """Keep only type/subtype, without extras such as the charset."""
     mime_type = (content_type or "").partition(";")[0].strip().lower()
-    return mime_type if re.fullmatch(r"[\w.+-]{1,100}/[\w.+-]{1,100}", mime_type) else UNKNOWN_TYPE
+    known = re.fullmatch(r"[\w.+-]{1,100}/[\w.+-]{1,100}", mime_type, re.ASCII)
+    return mime_type if known else UNKNOWN_TYPE
 
 
 @router.post(

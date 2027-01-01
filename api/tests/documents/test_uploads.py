@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,13 +10,16 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from httpx import AsyncClient
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from starlette.types import Message
 
 from app.auth.context import AuthContext
 from app.core.config import Settings
-from app.core.storage import PART_SIZE, ObjectStorage, StorageError, open_storage
+from app.core.storage import PART_SIZE, ObjectStorage, StorageError, failure_reason, open_storage
 from app.documents import uploads
 from app.documents.router import clean_mime_type
 from tests.documents.conftest import Bucket
@@ -29,6 +33,15 @@ async def in_chunks(*chunks: bytes) -> AsyncIterator[bytes]:
     """Sending an iterator leaves out Content-Length, so the server cannot know the size."""
     for chunk in chunks:
         yield chunk
+
+
+def warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What our own code logged."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("app.") and record.levelno >= logging.WARNING
+    ]
 
 
 async def assert_nothing_stored(tenants: Tenants, bucket: Bucket) -> None:
@@ -123,7 +136,9 @@ async def test_empty_file_is_refused(
 
 
 @pytest.mark.parametrize(
-    "name", ["", "  ", "../secret", "a\\b", "a\nb", "x" * 256, "a\u202efdp.exe"]
+    "name",
+    ["", "  ", "../secret", "a\\b", "a\nb", "x" * 256, ".", " .. "]
+    + [f"a{invisible}fdp.exe" for invisible in "\u00ad\u061c\u200b\u2028\u2029\u202e\u2060\ufeff"],
 )
 async def test_bad_file_names_are_refused(
     client: AsyncClient, documents_url: str, name: str
@@ -286,17 +301,93 @@ async def test_interrupted_upload_leaves_nothing_behind(
     await assert_nothing_stored(tenants, bucket)
 
 
+async def test_dropped_connection_leaves_nothing_behind(
+    tenants: Tenants, app: FastAPI, client: AsyncClient, bucket: Bucket, documents_url: str
+) -> None:
+    """Talks to the app directly, because the test client cannot hang up halfway."""
+    sent: list[Message] = []
+    unfinished = []
+
+    async def receive() -> Message:
+        if not unfinished:
+            unfinished.append(0)
+            return {"type": "http.request", "body": b"x" * PART_SIZE, "more_body": True}
+        unfinished.append(len(await bucket.unfinished()))
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    token = client.headers["Authorization"].encode()
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": documents_url,
+        "query_string": b"name=a",
+        "headers": [(b"host", b"test"), (b"authorization", token)],
+        "client": ("127.0.0.1", 1),
+        "server": ("test", 80),
+    }
+    await app(scope, receive, send)
+
+    assert unfinished[1] == 1  # the upload had already started, or this test proves nothing
+    assert sent[0]["status"] == 400
+    await assert_nothing_stored(tenants, bucket)
+
+
 async def test_storage_that_is_down_gives_503(
-    tenants: Tenants, app: FastAPI, client: AsyncClient, documents_url: str, settings: Settings
+    tenants: Tenants,
+    app: FastAPI,
+    client: AsyncClient,
+    documents_url: str,
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     unreachable = settings.model_copy(update={"s3_endpoint": "http://localhost:1"})
     async with open_storage(unreachable) as storage:
         app.state.storage = storage
-        response = await client.post(documents_url, params={"name": "a"}, content=b"x")
+        response = await client.post(documents_url, params={"name": "secret plan"}, content=b"x")
 
     assert response.status_code == 503
     assert "localhost" not in response.text
+    assert warnings(caplog)[-1] == "file storage failed: EndpointConnectionError"
+    assert "secret plan" not in "".join(warnings(caplog))
     assert await query(tenants.admin_url, COUNT_ROWS) == [0]
+
+
+async def test_refusal_by_storage_is_logged_without_secrets(
+    app: FastAPI,
+    client: AsyncClient,
+    documents_url: str,
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    wrong = settings.model_copy(update={"s3_secret_key": SecretStr("a wrong key")})
+    async with open_storage(wrong) as storage:
+        app.state.storage = storage
+        response = await client.post(documents_url, params={"name": "secret plan"}, content=b"x")
+
+    assert response.status_code == 503
+    assert warnings(caplog)[-1] == "file storage failed: ClientError SignatureDoesNotMatch"
+
+
+@pytest.mark.parametrize("answer", [{}, {"Error": {"Code": "x\ny /secret"}}])
+def test_strange_error_codes_are_not_logged(answer: dict[str, dict[str, str]]) -> None:
+    assert failure_reason(ClientError(answer, "PutObject")) == "ClientError with unknown code"
+
+
+@pytest.mark.parametrize(
+    "name", ["\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt", "..a", "a b.txt"]
+)
+async def test_unusual_but_harmless_names_are_accepted(
+    client: AsyncClient, documents_url: str, name: str
+) -> None:
+    response = await client.post(documents_url, params={"name": name}, content=b"x")
+
+    assert (response.status_code, response.json()["name"]) == (201, name)
 
 
 async def test_project_with_documents_cannot_be_deleted(
@@ -318,6 +409,7 @@ async def test_project_with_documents_cannot_be_deleted(
         ("", "application/octet-stream"),
         ("not a type", "application/octet-stream"),
         ("text/<script>", "application/octet-stream"),
+        ("text/pl\u00e4in", "application/octet-stream"),
     ],
 )
 def test_mime_type_is_cleaned(header: str | None, stored: str) -> None:
