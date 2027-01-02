@@ -112,9 +112,9 @@ test("an admin sees the budget warning, and a viewer sees no costs", async ({ pa
     await expect(page.getByRole("link", { name })).toHaveCount(0);
   }
   await expect(page.getByText("The AI budget")).toHaveCount(0);
-  await page.goto("/admin/members"); // typing the address does not help
+  await page.goto("/usage"); // typing the address does not help
   await expect(alerts(page)).toContainText(/permission|allowed/i);
-  await expect(page.getByText("hana@acme-b.test")).toHaveCount(0);
+  await expect(page.getByText("$8.50")).toHaveCount(0);
 });
 
 test("an admin manages roles, invites, join requests and members", async ({ page, browser }) => {
