@@ -26,7 +26,12 @@ export default defineConfig({
     {
       command: "uv run --directory ../api python -m tests.web_stack",
       url: `http://localhost:${API}/health`,
-      env: { E2E_API_PORT: `${API}`, E2E_API_LOG: API_LOG, E2E_OLLAMA_URL: OLLAMA_URL },
+      env: {
+        E2E_API_PORT: `${API}`,
+        E2E_API_LOG: API_LOG,
+        E2E_WEB_URL: `http://localhost:${WEB}`,
+        E2E_OLLAMA_URL: OLLAMA_URL,
+      },
       gracefulShutdown: stop,
       timeout: 60_000,
     },

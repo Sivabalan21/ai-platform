@@ -15,6 +15,7 @@ from app.gateway.calls import Caller
 from app.gateway.registry import load_models
 from app.gateway.types import ProviderError
 from tests.auth.conftest import LogInAs
+from tests.auth.join_helpers import sign_up
 from tests.gateway.fake_provider import Outcome
 from tests.gateway.test_guard import ANSWER, BODY, REQUEST, bucket, failed
 from tests.gateway.test_try_prompt import use_fake
@@ -221,8 +222,7 @@ async def test_signing_up_again_gives_no_money_to_spend(
     """Otherwise every new organization would be another budget."""
     password = "a long test phrase"  # noqa: S105  # pragma: allowlist secret
     person = {"email": "new@example.com", "password": password}
-    names = {"organization_name": "New", "name": "New"}
-    assert (await client.post("/auth/signup", json=person | names)).status_code == 201
+    await sign_up(client, **person)
     login = (await client.post("/auth/login", json=person)).json()
     client.headers["Authorization"] = f"Bearer {login['access_token']}"
 

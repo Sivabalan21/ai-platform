@@ -87,6 +87,8 @@ def test_every_route_that_checks_a_password_or_invite_is_limited(app: FastAPI) -
     }
     assert limited == {
         "/auth/signup",
+        "/auth/confirm-signup",
+        "/auth/confirm-join",
         "/auth/login",
         "/auth/accept-invite",
         "/auth/join-requests",

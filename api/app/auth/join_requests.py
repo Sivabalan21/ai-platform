@@ -1,15 +1,16 @@
 """Asking to join an organization, and answering such a request."""
 
-from dataclasses import dataclass
+import secrets
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import SecretStr
-from sqlalchemy import Row, and_, delete, func, insert, or_, select, text
+from sqlalchemy import Row, and_, delete, func, insert, or_, select, text, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.auth.accounts import AccountProof, prove_account
+from app.auth.accounts import AccountProof, WrongPasswordError, prove_account
 from app.auth.context import AuthContext
 from app.auth.invites import (
     AlreadyMemberError,
@@ -18,15 +19,21 @@ from app.auth.invites import (
     take_turns_for_email,
 )
 from app.auth.models import Invite, JoinRequest
+from app.auth.passwords import verify_password
 from app.auth.roles import UnknownRoleError, find_role_to_give
+from app.auth.tokens import hash_token
 from app.core.database import FOREIGN_KEY_VIOLATION, error_code
 from app.tenancy.current_org import set_current_org
 
 REQUEST_LIFETIME = timedelta(days=30)
 MAX_OPEN_REQUESTS = 200
+# How long an unconfirmed request blocks a new one. This also limits how many emails we send.
+RESEND_AFTER = timedelta(minutes=5)
 
 FIND_JOIN_LINK = text("SELECT org_id, name FROM find_join_link(:token)")
 APPROVE = text("SELECT approve_join_request(:request_id, :role_id, :decided_by)")
+FIND_JOIN_PASSWORD = text("SELECT find_join_password(:token_hash)")
+CONFIRM_JOIN_EMAIL = text("SELECT confirm_join_email(:token_hash)")
 REJECT = text("SELECT reject_join_request(:request_id, :decided_by)")
 
 
@@ -36,6 +43,14 @@ class InvalidJoinLinkError(Exception):
 
 class AlreadyRequestedError(Exception):
     """This email already has an open request here."""
+
+
+class InvalidConfirmLinkError(Exception):
+    """Unknown, used or replaced, or its request is closed. Callers must not say which."""
+
+
+class EmailNotConfirmedError(Exception):
+    """Nobody has shown yet that the email belongs to the person who asked."""
 
 
 class TooManyRequestsError(Exception):
@@ -55,9 +70,19 @@ class OpenRequest:
     id: UUID
     email: str
     name: str
+    email_verified: bool
     has_account: bool
     created_at: datetime
     expires_at: datetime
+
+
+@dataclass(frozen=True)
+class SentRequest:
+    id: UUID
+    org_id: UUID
+    organization: str
+    # The secret for the email. None for somebody with an account, who has shown its password.
+    token: str | None = field(repr=False)
 
 
 async def find_organization(transaction: AsyncSession, token: str) -> Row[tuple[UUID, str]]:
@@ -72,21 +97,31 @@ async def find_organization(transaction: AsyncSession, token: str) -> Row[tuple[
 async def delete_dead_requests(session: AsyncSession, email: str, proof: AccountProof) -> None:
     """Delete what can never be approved: expired requests, which also removes their password
     hashes, and an earlier request of this person from before they had an account.
+
+    A request whose email was never confirmed makes room too. Otherwise a stranger could block
+    this email for a month, and nobody could get a second email.
     """
-    dead = JoinRequest.expires_at <= func.now()
-    if proof.user_id is not None:
-        dead = or_(dead, and_(JoinRequest.email == email, JoinRequest.user_id.is_(None)))
+    unconfirmed = and_(
+        JoinRequest.email_verified_at.is_(None),
+        JoinRequest.created_at <= func.now() - RESEND_AFTER,
+    )
+    replaceable = true() if proof.user_id is not None else unconfirmed
+    dead = or_(
+        JoinRequest.expires_at <= func.now(),
+        and_(JoinRequest.email == email, JoinRequest.user_id.is_(None), replaceable),
+    )
     await session.execute(delete(JoinRequest).where(JoinRequest.status == "pending", dead))
 
 
 async def ask_to_join(
     engine: AsyncEngine, *, token: str, email: str, name: str, password: SecretStr
-) -> str:
-    """Store a request and return the organization's name. This gives no access to anything."""
+) -> SentRequest:
+    """Store a request. This gives no access to anything."""
     # Look at the link first, so that nobody can make us do the slow password work without one.
     async with AsyncSession(engine) as session, session.begin():
         await find_organization(session, token)
     proof = await prove_account(engine, email=email, password=password, name=name)
+    confirm_token = secrets.token_urlsafe(32) if proof.user_id is None else None
 
     async with AsyncSession(engine) as session, session.begin():
         # Look again, because the link may have been switched off in the meantime.
@@ -107,17 +142,57 @@ async def ask_to_join(
         count = await session.scalar(select(func.count(JoinRequest.id)).where(is_open))
         if (count or 0) >= MAX_OPEN_REQUESTS:
             raise TooManyRequestsError
-        await session.execute(
-            insert(JoinRequest).values(
+        request_id = await session.scalar(
+            insert(JoinRequest)
+            .values(
                 org_id=organization.org_id,
                 email=email,
                 name=name,
                 user_id=proof.user_id,
                 password_hash=proof.password_hash,
+                email_token_hash=hash_token(confirm_token) if confirm_token else None,
                 expires_at=datetime.now(UTC) + REQUEST_LIFETIME,
             )
+            .returning(JoinRequest.id)
         )
-        return str(organization.name)
+        assert request_id is not None  # noqa: S101  (the statement always returns its row)
+        return SentRequest(
+            id=request_id,
+            org_id=organization.org_id,
+            organization=str(organization.name),
+            token=confirm_token,
+        )
+
+
+async def withdraw_request(engine: AsyncEngine, sent: SentRequest) -> None:
+    """Delete a request whose email was not sent, so that the person can try again at once."""
+    async with AsyncSession(engine) as session, session.begin():
+        await set_current_org(session, sent.org_id)
+        await session.execute(
+            delete(JoinRequest).where(
+                JoinRequest.id == sent.id, JoinRequest.email_verified_at.is_(None)
+            )
+        )
+
+
+async def confirm_join_email(engine: AsyncEngine, *, token: str, password: SecretStr) -> str:
+    """Mark the email as confirmed and return the organization's name.
+
+    The password shows that the person who owns the mailbox is also the one who asked. By clicking
+    alone, they could let a stranger in who used their address.
+    """
+    token_hash = {"token_hash": hash_token(token)}
+    async with engine.begin() as connection:
+        password_hash = await connection.scalar(FIND_JOIN_PASSWORD, token_hash)
+    if password_hash is None:
+        raise InvalidConfirmLinkError
+    if not await verify_password(password_hash, password):
+        raise WrongPasswordError
+    async with engine.begin() as connection:
+        organization = await connection.scalar(CONFIRM_JOIN_EMAIL, token_hash)
+    if organization is None:
+        raise InvalidConfirmLinkError
+    return str(organization)
 
 
 async def list_open_requests(
@@ -129,6 +204,9 @@ async def list_open_requests(
             JoinRequest.id,
             JoinRequest.email,
             JoinRequest.name,
+            or_(JoinRequest.user_id.is_not(None), JoinRequest.email_verified_at.is_not(None)).label(
+                "email_verified"
+            ),
             JoinRequest.user_id.is_not(None).label("has_account"),
             JoinRequest.created_at,
             JoinRequest.expires_at,
@@ -166,6 +244,8 @@ async def approve_request(
         if error_code(error) == FOREIGN_KEY_VIOLATION:  # the role was deleted a moment ago
             raise UnknownRoleError from None
         raise
+    if result == "not_verified":
+        raise EmailNotConfirmedError
     if result == "email_taken":
         raise EmailTakenError
     if result == "already_member":

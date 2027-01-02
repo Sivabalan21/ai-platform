@@ -25,10 +25,13 @@ export default function InvitesPage() {
   const invite = () =>
     run(async () => {
       setSent(null);
-      await api("/invites", json("POST", { email, role }));
+      try {
+        await api("/invites", json("POST", { email, role }));
+      } finally {
+        invites.reload(); // the invite is saved even when its email could not be sent
+      }
       setSent(email);
       setEmail("");
-      invites.reload();
     });
   const cancel = (id: string) =>
     run(async () => {
@@ -39,12 +42,7 @@ export default function InvitesPage() {
   return (
     <>
       <ErrorNotice text={error ?? invites.error ?? roles.error} />
-      {sent && (
-        <Notice>
-          Invited {sent}. Emails are not set up yet: copy the token from the log of the API, and
-          open <code>/invite#token</code>.
-        </Notice>
-      )}
+      {sent && <Notice>We sent an invite to {sent}.</Notice>}
       <Section title="Invite somebody">
         <form
           className="grid items-end gap-4 md:grid-cols-[2fr_1fr_auto]"

@@ -5,11 +5,14 @@ import asyncio
 import pytest
 from argon2 import PasswordHasher
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from pydantic import SecretStr
 from sqlalchemy.exc import DBAPIError
 
-from app.auth.signup import make_slug, sign_up
+from app.auth import signup
+from app.auth.signup import make_slug
+from tests.auth.fake_mailer import mailer_of
+from tests.auth.join_helpers import confirm_signup
 from tests.tenancy.helpers import query
 
 SIGNUP = {
@@ -18,6 +21,7 @@ SIGNUP = {
     "email": "Asha@Example.com",
     "password": "a long test phrase",  # pragma: allowlist secret
 }
+EMAIL = "asha@example.com"  # the way we store it
 TABLES = ("users", "user_credentials", "organizations", "memberships")
 
 
@@ -26,27 +30,98 @@ async def row_counts(url: str) -> list[str]:
     return await query(url, counts)
 
 
-async def test_creates_an_org_with_its_first_admin(
+async def finish(client: AsyncClient, **changes: str) -> Response:
+    """Sign up and use the link from the email."""
+    body = SIGNUP | changes
+    response = await client.post("/auth/signup", json=body)
+    assert response.status_code == 202, response.text
+    return await confirm_signup(client, response.json()["email"], body["password"])
+
+
+async def test_nothing_exists_before_the_email_is_confirmed(
     client: AsyncClient, migrated_database: str
 ) -> None:
     response = await client.post("/auth/signup", json=SIGNUP)
 
+    assert (response.status_code, response.json()) == (202, {"email": EMAIL})
+    assert await row_counts(migrated_database) == [0, 0, 0, 0]
+    token = mailer_of(client).newest_token(EMAIL, "/signup/confirm")
+    [row] = await query(migrated_database, "SELECT s::text FROM signup_requests s")
+    assert token not in row  # only its hash is stored
+    login = {"email": EMAIL, "password": SIGNUP["password"]}
+    assert (await client.post("/auth/login", json=login)).status_code == 401
+
+
+async def test_confirming_creates_an_org_with_its_first_admin(
+    client: AsyncClient, migrated_database: str
+) -> None:
+    response = await finish(client)
+
     assert response.status_code == 201
     created = response.json()
-    assert created["organization_slug"].startswith("acme-a-")
     member = await query(
         migrated_database,
         "SELECT concat_ws(' ', u.id, o.id, u.email, r.name) FROM memberships m "
         "JOIN users u ON u.id = m.user_id JOIN organizations o ON o.id = m.org_id "
         "JOIN roles r ON r.id = m.role_id",
     )
-    assert member == [f"{created['user_id']} {created['organization_id']} asha@example.com admin"]
+    assert member == [f"{created['user_id']} {created['organization_id']} {EMAIL} admin"]
+    [slug] = await query(migrated_database, "SELECT slug FROM organizations")
+    assert slug.startswith("acme-a-")
+    # The link works once, and the stored password hash is gone.
+    assert (await confirm_signup(client, EMAIL)).status_code == 400
+    assert await query(migrated_database, "SELECT count(*) FROM signup_requests") == [0]
+
+
+async def test_a_click_alone_cannot_create_an_account_for_a_stranger(
+    client: AsyncClient, migrated_database: str
+) -> None:
+    """An attacker signs up with a victim's email. The victim does not know that password."""
+    attack = {"password": "chosen by an attacker"}  # pragma: allowlist secret
+    await client.post("/auth/signup", json=SIGNUP | attack)
+
+    assert (await confirm_signup(client, EMAIL)).status_code == 401
+    assert await row_counts(migrated_database) == [0, 0, 0, 0]
+
+    # The attacker's attempt does not block the real owner either.
+    assert (await finish(client)).status_code == 201
+
+
+async def test_expired_link_is_refused_and_later_deleted(
+    client: AsyncClient, migrated_database: str
+) -> None:
+    await client.post("/auth/signup", json=SIGNUP)
+    expire = "UPDATE signup_requests SET expires_at = now() - interval '1 minute'"
+    await query(migrated_database, expire)
+
+    assert (await confirm_signup(client, EMAIL)).status_code == 400
+
+    await client.post("/auth/signup", json=SIGNUP | {"email": "ben@example.com"})
+    left = await query(migrated_database, "SELECT email FROM signup_requests")
+    assert left == ["ben@example.com"]
+
+
+async def test_failed_email_is_reported_and_can_be_tried_again(client: AsyncClient) -> None:
+    mailer_of(client).broken = True
+    assert (await client.post("/auth/signup", json=SIGNUP)).status_code == 503
+
+    mailer_of(client).broken = False
+    assert (await finish(client)).status_code == 201
+
+
+async def test_signup_is_off_while_emails_are_not_set_up(
+    app: FastAPI, client: AsyncClient, migrated_database: str
+) -> None:
+    app.state.mailer = None
+
+    assert (await client.post("/auth/signup", json=SIGNUP)).status_code == 503
+    assert await query(migrated_database, "SELECT count(*) FROM signup_requests") == [0]
 
 
 async def test_password_is_stored_as_an_argon2id_hash(
     client: AsyncClient, migrated_database: str
 ) -> None:
-    await client.post("/auth/signup", json=SIGNUP)
+    await finish(client)
 
     [stored] = await query(migrated_database, "SELECT password_hash FROM user_credentials")
     assert stored.startswith("$argon2id$")
@@ -56,7 +131,7 @@ async def test_password_is_stored_as_an_argon2id_hash(
 async def test_existing_email_is_refused_and_nothing_changes(
     client: AsyncClient, migrated_database: str
 ) -> None:
-    await client.post("/auth/signup", json=SIGNUP)
+    await finish(client)
     read_hash = "SELECT password_hash FROM user_credentials"
     before = await query(migrated_database, read_hash)
 
@@ -68,12 +143,32 @@ async def test_existing_email_is_refused_and_nothing_changes(
     assert await row_counts(migrated_database) == [1, 1, 1, 1]
 
 
-async def test_simultaneous_signups_with_one_email_create_one_account(
+async def test_account_created_by_another_way_wins(
     client: AsyncClient, migrated_database: str
 ) -> None:
-    responses = await asyncio.gather(*(client.post("/auth/signup", json=SIGNUP) for _ in range(4)))
+    await client.post("/auth/signup", json=SIGNUP)
+    add = f"INSERT INTO users (email, name) VALUES ('{EMAIL}', 'Asha')"  # noqa: S608
+    await query(migrated_database, add)
 
-    assert sorted(response.status_code for response in responses) == [201, 409, 409, 409]
+    assert (await confirm_signup(client, EMAIL)).status_code == 409
+    assert await row_counts(migrated_database) == [1, 0, 0, 0]
+
+
+async def test_simultaneous_confirmations_create_one_account(
+    client: AsyncClient, migrated_database: str
+) -> None:
+    """With two links for the same email, each clicked twice."""
+    tokens = []
+    for _ in range(2):
+        await client.post("/auth/signup", json=SIGNUP)
+        tokens.append(mailer_of(client).newest_token(EMAIL, "/signup/confirm"))
+    bodies = [{"token": token, "password": SIGNUP["password"]} for token in tokens * 2]
+
+    responses = await asyncio.gather(
+        *(client.post("/auth/confirm-signup", json=body) for body in bodies)
+    )
+
+    assert sorted(response.status_code for response in responses) == [201, 400, 400, 400]
     assert await row_counts(migrated_database) == [1, 1, 1, 1]
 
 
@@ -82,37 +177,35 @@ async def test_failure_in_the_last_step_leaves_nothing_behind(
 ) -> None:
     await query(migrated_database, "DELETE FROM roles WHERE name = 'admin'")
 
-    response = await client.post("/auth/signup", json=SIGNUP)
-
-    assert response.status_code == 500
+    assert (await finish(client)).status_code == 500
     assert await row_counts(migrated_database) == [0, 0, 0, 0]
 
 
 async def test_database_errors_do_not_contain_the_values(
-    app: FastAPI, migrated_database: str
+    app: FastAPI, client: AsyncClient, migrated_database: str
 ) -> None:
     """An unhandled error is written to the server log, so its text must be safe."""
     await query(migrated_database, "DELETE FROM roles WHERE name = 'admin'")
+    await client.post("/auth/signup", json=SIGNUP)
+    token = mailer_of(client).newest_token(EMAIL, "/signup/confirm")
 
     with pytest.raises(DBAPIError, match="admin role is missing") as caught:
-        await sign_up(
-            app.state.engine,
-            org_name="Acme A",
-            email="asha@example.com",
-            user_name="Asha",
-            password=SecretStr(SIGNUP["password"]),
+        await signup.confirm_signup(
+            app.state.engine, token=token, password=SecretStr(SIGNUP["password"])
         )
 
     assert "$argon2id$" not in str(caught.value)
-    assert "asha@example.com" not in str(caught.value)
+    assert EMAIL not in str(caught.value)
 
 
-async def test_two_companies_can_have_the_same_name(client: AsyncClient) -> None:
-    first = await client.post("/auth/signup", json=SIGNUP)
-    second = await client.post("/auth/signup", json=SIGNUP | {"email": "ben@example.com"})
+async def test_two_companies_can_have_the_same_name(
+    client: AsyncClient, migrated_database: str
+) -> None:
+    await finish(client)
+    await finish(client, email="ben@example.com")
 
-    assert (first.status_code, second.status_code) == (201, 201)
-    assert first.json()["organization_slug"] != second.json()["organization_slug"]
+    slugs = await query(migrated_database, "SELECT slug FROM organizations")
+    assert len(set(slugs)) == 2
 
 
 @pytest.mark.parametrize(

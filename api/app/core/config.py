@@ -71,6 +71,14 @@ class Settings(BaseSettings):
     # Must match a redirect URI that is registered at Google exactly. It belongs to the web app,
     # which passes the request on to our callback route.
     google_redirect_url: str = "http://localhost:3001/auth/google/callback"
+    # The address of the web app, for links in emails.
+    public_url: str = "http://localhost:3001"
+    # The sender of our emails. While it is empty, local development writes them to the log, and
+    # elsewhere everything that needs an email is off.
+    email_from: str = ""
+    ses_region: str = "us-east-1"
+    emails_per_address_per_hour: int = Field(default=5, gt=0)
+    emails_per_organization_per_hour: int = Field(default=50, gt=0)  # invites and join requests
     # LLM providers. Each one is off while its key, or the address for Ollama, is empty.
     anthropic_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")
@@ -96,6 +104,11 @@ class Settings(BaseSettings):
     def accept_lowercase_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
 
+    @field_validator("public_url")
+    @classmethod
+    def no_slash_at_the_end(cls, value: str) -> str:
+        return value.rstrip("/")
+
     @field_validator("database_url", "redis_url")
     @classmethod
     def url_must_be_usable(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
@@ -118,6 +131,17 @@ class Settings(BaseSettings):
         for name, url in addresses.items():
             if url and self.app_env != "local" and not encrypted_or_internal(url):
                 raise ValueError(f"{name} must use https, unless it is on the same machine")
+        return self
+
+    @model_validator(mode="after")
+    def email_links_must_be_encrypted(self) -> Self:
+        """They carry secrets. This also notices a forgotten PUBLIC_URL."""
+        if (
+            self.email_from
+            and self.app_env != "local"
+            and urlsplit(self.public_url).scheme != "https"
+        ):
+            raise ValueError("PUBLIC_URL must use https when EMAIL_FROM is set")
         return self
 
 

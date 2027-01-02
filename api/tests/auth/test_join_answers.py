@@ -1,11 +1,17 @@
 """Listing, approving and rejecting requests to join (needs `make up`)."""
 
 import pytest
-from fastapi import FastAPI
 from httpx import AsyncClient, Response
 
 from tests.auth.conftest import LogInAs
-from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask, sign_up
+from tests.auth.join_helpers import (
+    NEW,
+    NEW_PASSWORD,
+    ask,
+    ask_and_confirm,
+    confirm_join,
+    sign_up,
+)
 from tests.tenancy.helpers import Tenants, query
 
 EXPIRE = "UPDATE join_requests SET expires_at = now() - interval '1 minute'"
@@ -34,9 +40,12 @@ async def test_list_shows_what_an_admin_needs_and_no_secrets(
 
     response = await client.get("/join-requests")
 
-    shown = [(r["email"], r["name"], r["has_account"]) for r in response.json()]
-    assert shown == [(NEW, "Nina", False), ("omar@example.com", "Nina", True)]
-    assert {r["email_verified"] for r in response.json()} == {False}
+    fields = ("email", "name", "has_account", "email_verified")
+    shown = [tuple(r[field] for field in fields) for r in response.json()]
+    # Omar has shown the password of his account, so he does not need to confirm anything.
+    assert shown == [(NEW, "Nina", False, False), ("omar@example.com", "Nina", True, True)]
+    await confirm_join(client)
+    assert [r["email_verified"] for r in (await client.get("/join-requests")).json()] == [True] * 2
     assert "argon2" not in response.text
     page = await client.get("/join-requests", params={"limit": 1, "offset": 1})
     assert [r["email"] for r in page.json()] == ["omar@example.com"]
@@ -45,7 +54,7 @@ async def test_list_shows_what_an_admin_needs_and_no_secrets(
 async def test_approved_person_can_log_in_with_the_given_role(
     tenants: Tenants, client: AsyncClient, link: str
 ) -> None:
-    await ask(client, link)
+    await ask_and_confirm(client, link)
     waiting = await request_id(client)
 
     response = await approve(client, waiting, "analyst")
@@ -101,6 +110,7 @@ async def test_cannot_approve_when_the_email_got_an_account_meanwhile(
 ) -> None:
     """Whoever sent the request may not be the person who owns the account."""
     await ask(client, link, password="chosen by an attacker")  # noqa: S106  # pragma: allowlist secret
+    await confirm_join(client, password="chosen by an attacker")  # noqa: S106  # pragma: allowlist secret
     await sign_up(client, NEW)
 
     response = await approve(client, await request_id(client))
@@ -180,7 +190,7 @@ async def test_one_organization_cannot_answer_the_requests_of_another(
 @pytest.fixture
 async def coordinator(client: AsyncClient, log_in_as: LogInAs, link: str) -> None:
     """Log in as Emil, who may invite but is weaker than an admin. Nina's request is open."""
-    await ask(client, link)
+    await ask_and_confirm(client, link)
     permissions = ["members:invite", "projects:read", "documents:read"]
     await client.post("/roles", json={"name": "Coordinator", "permissions": permissions})
     members = (await client.get("/members")).json()
@@ -215,13 +225,26 @@ async def test_approving_cannot_cancel_a_stronger_invite(
     assert await query(tenants.admin_url, "SELECT email FROM invites") == [NEW]
 
 
-async def test_approving_is_switched_off_outside_local_development(
-    app: FastAPI, tenants: Tenants, client: AsyncClient, link: str
+async def test_nobody_is_approved_before_confirming_their_email(
+    tenants: Tenants, client: AsyncClient, link: str
 ) -> None:
+    """Otherwise somebody could type a colleague's email and be let in under their name."""
     await ask(client, link)
     waiting = await request_id(client)
-    app.state.settings = app.state.settings.model_copy(update={"app_env": "production"})
 
-    assert (await approve(client, waiting)).status_code == 503
+    refused = await approve(client, waiting)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "This person has not confirmed their email yet"
     assert await query(tenants.admin_url, STORED) == ["pending false"]
-    assert (await client.post(f"/join-requests/{waiting}/reject")).status_code == 204
+    assert (await log_in(client)).status_code == 401
+    await confirm_join(client)
+    assert (await approve(client, waiting)).status_code == 200
+
+
+async def test_unconfirmed_request_can_be_rejected(client: AsyncClient, link: str) -> None:
+    await ask(client, link)
+
+    url = f"/join-requests/{await request_id(client)}/reject"
+    assert (await client.post(url)).status_code == 204
+    assert (await confirm_join(client)).status_code == 400

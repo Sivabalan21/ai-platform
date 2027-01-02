@@ -31,7 +31,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     page.on("console", (message) => {
       if (message.type() === "error") problems.push(message.text());
     });
-    for (const path of ["login", "signup", "join#token", "invite#token"]) {
+    for (const path of [
+      "login",
+      "signup",
+      "join#token",
+      "invite#token",
+      "signup/confirm#token",
+      "join/confirm#token",
+    ]) {
       await page.goto(`/${path}`);
       await expectAccessible(page);
     }

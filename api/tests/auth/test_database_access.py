@@ -8,6 +8,11 @@ from tests.tenancy.helpers import ORG_A, run_as_app, run_sql
 # These skip row-level security, so adding one must be a deliberate choice. See ADR 0003.
 PRIVILEGED_FUNCTIONS = {
     "sign_up",
+    "request_signup",
+    "find_signup_password",
+    "confirm_signup",
+    "find_join_password",
+    "confirm_join_email",
     "find_login",
     "list_user_organizations",
     "find_refresh_token_org",
@@ -54,6 +59,12 @@ def test_privileged_functions_are_locked_down(migrated_database: str) -> None:
         "UPDATE google_accounts SET subject = 'x'",
         "DELETE FROM google_accounts",
         "SELECT password_hash FROM join_requests",
+        "SELECT email_token_hash FROM join_requests",
+        "UPDATE join_requests SET email_verified_at = now()",
+        "INSERT INTO join_requests (email_verified_at) VALUES (now())",
+        "SELECT * FROM signup_requests",
+        "DELETE FROM signup_requests",
+        "SELECT * FROM sign_up('s', 'O', 'a@x.test', 'A', 'x')",  # would skip the email
         "UPDATE join_requests SET password_hash = 'x'",
         "UPDATE join_requests SET status = 'approved'",
     ],

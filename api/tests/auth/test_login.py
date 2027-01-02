@@ -11,6 +11,7 @@ from app.auth import login as login_module
 from app.auth.tokens import hash_token
 from app.core.config import Settings
 from app.tenancy.seed import PASSWORD
+from tests.auth.join_helpers import sign_up
 from tests.tenancy.helpers import ALLOW_NO_ADMIN, Tenants, query
 
 ASHA = "asha@acme-a.test"
@@ -147,9 +148,7 @@ async def test_new_admin_can_log_in_after_signup(client: AsyncClient) -> None:
         "email": "asha@example.com",
         "password": "a long test phrase",  # pragma: allowlist secret
     }
-    created = await client.post(
-        "/auth/signup", json={"organization_name": "Acme", "name": "Asha", **account}
-    )
+    created = await sign_up(client, **account)
 
     response = await client.post("/auth/login", json=account)
 
@@ -172,10 +171,7 @@ async def test_unknown_field_is_refused_by_name(client: AsyncClient, path: str) 
 async def test_can_log_in_with_the_email_typed_at_signup(client: AsyncClient, email: str) -> None:
     """Signup rewrites these before storing them, so login must do the same."""
     account = {"email": email, "password": WRONG}
-    created = await client.post(
-        "/auth/signup", json={"organization_name": "Acme", "name": "Asha", **account}
-    )
-    assert created.status_code == 201, created.text
+    await sign_up(client, **account)
 
     assert (await client.post("/auth/login", json=account)).status_code == 200
 
@@ -188,6 +184,8 @@ async def test_can_log_in_with_the_email_typed_at_signup(client: AsyncClient, em
         ("/auth/refresh", "refresh_token"),
         ("/auth/logout", "refresh_token"),
         ("/auth/accept-invite", "token"),
+        ("/auth/confirm-signup", "token"),
+        ("/auth/confirm-join", "password"),
         ("/auth/accept-invite", "password"),
     ],
 )
@@ -209,8 +207,8 @@ async def test_upper_and_lower_case_accents_are_one_account(client: AsyncClient)
     signup = {"organization_name": "Acme", "name": "Jan", "password": WRONG}
     capital, small = "J\u030c@example.com", "\u01f0@example.com"
 
-    first = await client.post("/auth/signup", json={"email": capital, **signup})
+    await sign_up(client, capital, WRONG)
     second = await client.post("/auth/signup", json={"email": small, **signup})
     login = await client.post("/auth/login", json={"email": small, "password": WRONG})
 
-    assert (first.status_code, second.status_code, login.status_code) == (201, 409, 200)
+    assert (second.status_code, login.status_code) == (409, 200)

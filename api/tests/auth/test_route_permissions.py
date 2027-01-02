@@ -22,6 +22,8 @@ from tests.auth.conftest import LogInAs
 PUBLIC = {
     "GET /health",
     "POST /auth/signup",
+    "POST /auth/confirm-signup",
+    "POST /auth/confirm-join",
     "POST /auth/login",
     "POST /auth/refresh",
     "POST /auth/logout",

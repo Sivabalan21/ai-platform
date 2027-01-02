@@ -10,7 +10,8 @@ from app.auth import join_requests
 from app.auth.accounts import AccountProof, prove_account
 from app.auth.join_requests import MAX_OPEN_REQUESTS
 from app.tenancy.seed import PASSWORD
-from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask, sign_up
+from tests.auth.fake_mailer import mailer_of
+from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask, confirm_join, sign_up
 from tests.tenancy.helpers import ORG_A, ORG_B, Tenants, query, run_as_app, run_sql
 
 EXPIRE = "UPDATE join_requests SET expires_at = now() - interval '1 minute'"
@@ -27,7 +28,7 @@ async def test_asking_gives_no_access(tenants: Tenants, client: AsyncClient, lin
     response = await ask(client, link, "Nina@Example.com")
 
     assert response.status_code == 202
-    assert response.json().keys() == {"organization"}
+    assert response.json() == {"organization": "Acme A", "confirm_email": True}
     stored = "SELECT email || ' ' || status || ' ' || org_id FROM join_requests"
     assert await query(tenants.admin_url, stored) == [f"{NEW} pending {tenants.org_a}"]
     assert await query(tenants.admin_url, ACCOUNTS) == before
@@ -164,3 +165,73 @@ def test_requests_are_isolated_between_tenants(migrated_database: str, app_url: 
     assert run_as_app(app_url, None, emails) == []
     assert run_as_app(app_url, ORG_A, "DELETE FROM join_requests RETURNING email") == ["a@x.test"]
     assert run_sql(migrated_database, emails) == ["b@x.test"]
+
+
+CONFIRMED = "SELECT email_verified_at IS NOT NULL FROM join_requests"
+
+
+async def test_confirming_needs_the_email_and_the_password(
+    tenants: Tenants, client: AsyncClient, link: str
+) -> None:
+    """A stranger who typed this address cannot get it confirmed by a careless click."""
+    await ask(client, link)
+    token = mailer_of(client).newest_token(NEW, "/join/confirm")
+    [row] = await query(tenants.admin_url, "SELECT j::text FROM join_requests j")
+    assert token not in row  # only its hash is stored
+
+    wrong = await confirm_join(client, password="not what was typed")  # noqa: S106  # pragma: allowlist secret
+    unknown = await client.post(
+        "/auth/confirm-join", json={"token": "unknown", "password": NEW_PASSWORD}
+    )
+    assert (wrong.status_code, unknown.status_code) == (401, 400)
+    assert await query(tenants.admin_url, CONFIRMED) == [False]
+
+    confirmed = await confirm_join(client)
+    assert (confirmed.status_code, confirmed.json()) == (200, {"organization": "Acme A"})
+    assert await query(tenants.admin_url, CONFIRMED) == [True]
+    assert (await confirm_join(client)).status_code == 400  # works once
+
+
+async def test_expired_request_cannot_be_confirmed(
+    tenants: Tenants, client: AsyncClient, link: str
+) -> None:
+    await ask(client, link)
+    await query(tenants.admin_url, EXPIRE)
+
+    assert (await confirm_join(client)).status_code == 400
+
+
+async def test_existing_account_gets_no_email(client: AsyncClient, link: str) -> None:
+    await sign_up(client, "omar@example.com")
+    mailer_of(client).sent.clear()
+
+    response = await ask(client, link, "omar@example.com")
+
+    assert response.json()["confirm_email"] is False
+    assert mailer_of(client).sent == []
+
+
+async def test_only_an_unconfirmed_request_makes_room_for_a_new_one(
+    tenants: Tenants, client: AsyncClient, link: str
+) -> None:
+    """Otherwise a stranger could block this email for a month."""
+    age = "UPDATE join_requests SET created_at = now() - interval '6 minutes'"
+    await ask(client, link, password="chosen by a stranger")  # noqa: S106  # pragma: allowlist secret
+    assert (await ask(client, link)).status_code == 409  # limits the emails to one person
+    await query(tenants.admin_url, age)
+
+    assert (await ask(client, link)).status_code == 202
+    assert (await confirm_join(client)).status_code == 200
+
+    await query(tenants.admin_url, age)
+    assert (await ask(client, link)).status_code == 409
+
+
+async def test_failed_email_is_reported_and_can_be_tried_again(
+    client: AsyncClient, link: str
+) -> None:
+    mailer_of(client).broken = True
+    assert (await ask(client, link)).status_code == 503
+
+    mailer_of(client).broken = False
+    assert (await ask(client, link)).status_code == 202

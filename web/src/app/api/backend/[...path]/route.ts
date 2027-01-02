@@ -10,7 +10,7 @@ import { forgetAccess, forgetLogin, readLogin, saveRenewal } from "@/server/sess
  * JavaScript must never see. /api/session handles those.
  */
 const ALLOWED = [
-  /^auth\/(me|signup|accept-invite|join-requests)$/,
+  /^auth\/(me|signup|confirm-signup|accept-invite|join-requests|confirm-join)$/,
   /^(projects|documents|members|permissions|roles|invites|join-link|join-requests)(\/|$)/,
   /^gateway\/(models|test)$/,
   /^usage$/,
