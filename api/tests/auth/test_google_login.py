@@ -105,7 +105,7 @@ async def test_browser_is_sent_to_google_with_all_protections(
     asked = parse_qs(urlsplit(url).query)
 
     assert url.startswith("https://accounts.google.com/")
-    assert asked["redirect_uri"] == ["http://localhost:8000/auth/google/callback"]
+    assert asked["redirect_uri"] == ["http://localhost:3001/auth/google/callback"]
     assert asked["code_challenge_method"] == ["S256"]
     assert len(asked["state"][0]) >= 30 and len(asked["nonce"][0]) >= 20
     assert CLIENT_SECRET not in url

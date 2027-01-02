@@ -9,6 +9,7 @@ import jwt
 import pytest
 from httpx import AsyncClient, Response
 
+from app.auth.permissions import load_permission_file
 from app.auth.tokens import create_access_token
 from app.core.config import Settings
 from app.tenancy.seed import PASSWORD
@@ -45,8 +46,10 @@ async def test_tenant_and_role_come_from_the_token(
         "organization_id": str(tenants.org_a),
         "organization_name": "Acme A",
         "role": "engineer",
+        "permissions": sorted(load_permission_file().roles["engineer"]),
     }
     assert (second.json()["organization_name"], second.json()["role"]) == ("Acme B", "viewer")
+    assert second.json()["permissions"] == ["documents:read", "projects:read"]
 
 
 async def test_token_from_a_real_login_works(tenants: Tenants, client: AsyncClient) -> None:

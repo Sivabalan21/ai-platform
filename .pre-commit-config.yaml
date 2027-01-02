@@ -31,4 +31,4 @@ repos:
         name: detect-secrets
         entry: uv run --project api detect-secrets-hook --baseline .secrets.baseline
         language: system
-        exclude: ^(api/uv\.lock|\.secrets\.baseline)$
+        exclude: ^(api/uv\.lock|web/pnpm-lock\.yaml|\.secrets\.baseline)$

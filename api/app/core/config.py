@@ -68,8 +68,9 @@ class Settings(BaseSettings):
     # Google login is off while the first two are empty.
     google_client_id: str = ""
     google_client_secret: SecretStr = SecretStr("")
-    # Must match a redirect URI that is registered at Google exactly.
-    google_redirect_url: str = "http://localhost:8000/auth/google/callback"
+    # Must match a redirect URI that is registered at Google exactly. It belongs to the web app,
+    # which passes the request on to our callback route.
+    google_redirect_url: str = "http://localhost:3001/auth/google/callback"
     # LLM providers. Each one is off while its key, or the address for Ollama, is empty.
     anthropic_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")
