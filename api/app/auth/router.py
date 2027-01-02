@@ -26,6 +26,7 @@ from app.auth.refresh import InvalidRefreshTokenError, log_out, refresh_login
 from app.auth.signup import EmailTakenError, sign_up
 from app.auth.tokens import ACCESS_TOKEN_LIFETIME, TokenPair
 from app.core.dependencies import EngineDep, SettingsDep
+from app.limits.dependencies import LimitCaller
 from app.tenancy.dependencies import TenantSession
 from app.tenancy.models import Membership, Organization, Role, User
 
@@ -45,7 +46,7 @@ class SignupResponse(BaseModel):
     organization_slug: str
 
 
-@router.post("/signup", status_code=status.HTTP_201_CREATED)
+@router.post("/signup", status_code=status.HTTP_201_CREATED, dependencies=[LimitCaller])
 async def signup(body: SignupRequest, engine: EngineDep) -> SignupResponse:
     """Create an organization. The caller becomes its first admin and can then log in."""
     try:
@@ -93,7 +94,7 @@ def token_response(tokens: TokenPair, response: Response) -> TokenResponse:
     )
 
 
-@router.post("/login")
+@router.post("/login", dependencies=[LimitCaller])
 async def login(
     body: LoginRequest, engine: EngineDep, settings: SettingsDep, response: Response
 ) -> TokenResponse:

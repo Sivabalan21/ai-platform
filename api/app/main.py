@@ -38,7 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with (
             open_connections(config) as (engine, redis),
             open_storage(config) as storage,
-            open_gateway(config, engine) as gateway,
+            open_gateway(config, engine, redis) as gateway,
         ):
             app.state.engine = engine
             app.state.redis = redis

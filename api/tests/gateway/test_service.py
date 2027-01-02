@@ -29,6 +29,7 @@ from app.gateway.types import (
     Usage,
 )
 from app.tenancy.current_org import set_current_org
+from tests.gateway.fake_guard import OpenGuard
 from tests.gateway.fake_provider import BrokenStream, FakeProvider
 from tests.tenancy.helpers import Tenants, query
 
@@ -102,6 +103,7 @@ def gateway_with(engine: AsyncEngine, provider: Provider, clock: Clock | None = 
     return Gateway(
         {"anthropic": provider},
         Ledger(engine),
+        OpenGuard(),
         new_retrier=lambda: Retrier(sleep=no_sleep),
         clock=clock or Clock(),
     )

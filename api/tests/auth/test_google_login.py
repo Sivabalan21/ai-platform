@@ -545,6 +545,7 @@ async def test_cookie_is_limited(
 ) -> None:
     other = create_app(settings.model_copy(update={"app_env": app_env}))
     other.state.google = app.state.google
+    other.state.redis = app.state.redis
     async with AsyncClient(transport=ASGITransport(other), base_url="https://test") as client:
         cookie = (await client.get("/auth/google/login")).headers["Set-Cookie"].lower()
 

@@ -26,6 +26,7 @@ from app.auth.join_requests import (
 from app.auth.permissions import require_permission
 from app.auth.roles import RoleTooPowerfulError, UnknownRoleError
 from app.core.dependencies import EngineDep, SettingsDep
+from app.limits.dependencies import LimitCaller
 from app.tenancy.dependencies import TenantSession
 
 router = APIRouter()
@@ -75,7 +76,12 @@ class AskToJoinResponse(BaseModel):
     organization: str
 
 
-@router.post("/auth/join-requests", status_code=status.HTTP_202_ACCEPTED, tags=["auth"])
+@router.post(
+    "/auth/join-requests",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["auth"],
+    dependencies=[LimitCaller],
+)
 async def ask(body: AskToJoinRequest, engine: EngineDep) -> AskToJoinResponse:
     """Ask to join. The person can log in to the organization only after somebody approves."""
     try:

@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_base_url: str = "https://api.openai.com/v1"  # other services offer the same API
     ollama_base_url: str = ""
+    # LLM limits of an organization, unless it has its own in the database.
+    llm_requests_per_minute: int = Field(default=60, gt=0)
+    llm_tokens_per_minute: int = Field(default=100_000, gt=0)  # input and output together
+    # Signup, login and other routes that work without a login, per address
+    public_requests_per_minute: int = Field(default=30, gt=0)
+    uploads_per_minute: int = Field(default=60, gt=0)  # per person
     # What traces of LLM calls contain, unless an organization chose for itself. "full" includes
     # prompts and answers, so it must be set on purpose.
     trace_content_mode: Literal["full", "metadata"] = "metadata"

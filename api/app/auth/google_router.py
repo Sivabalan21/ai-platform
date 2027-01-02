@@ -41,10 +41,11 @@ from app.auth.login import (
 )
 from app.auth.router import TokenResponse, token_response
 from app.core.dependencies import EngineDep, RedisDep, SettingsDep
+from app.limits.dependencies import LimitCaller
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/auth/google", tags=["auth"])
+router = APIRouter(prefix="/auth/google", tags=["auth"], dependencies=[LimitCaller])
 
 type NextStep = Literal["choose_organization", "enter_password", "accept_invite"]
 

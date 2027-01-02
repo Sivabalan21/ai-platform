@@ -19,6 +19,9 @@ class Organization(Base):
         CheckConstraint(
             "trace_content_mode IN ('full', 'metadata')", name="known_trace_content_mode"
         ),
+        CheckConstraint(
+            "llm_requests_per_minute > 0 AND llm_tokens_per_minute > 0", name="positive_llm_limits"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
@@ -26,6 +29,10 @@ class Organization(Base):
     name: Mapped[str]
     # Whether traces of LLM calls contain text. Empty means the default of the server.
     trace_content_mode: Mapped[str | None]
+    # Empty means the default of the server. The API can only read these, because we pay the
+    # provider: an admin of the organization must not be able to raise them.
+    llm_requests_per_minute: Mapped[int | None]
+    llm_tokens_per_minute: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

@@ -6,11 +6,13 @@ from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, field
 
 from opentelemetry.trace import NoOpTracer, Tracer
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
 from app.gateway.calls import CallContent, Caller, FinishedCall, Status
 from app.gateway.cost import cost_usd
+from app.gateway.guard import Guard, Reservation, TenantGuard
 from app.gateway.ledger import Ledger
 from app.gateway.providers.base import Provider
 from app.gateway.providers.connect import open_providers
@@ -26,6 +28,11 @@ from app.gateway.types import (
     Usage,
 )
 from app.llmops.tracing import CallTrace, open_tracer
+
+# The provider refused to start, so it does not charge for the call.
+NOT_CHARGED: frozenset[ErrorKind] = frozenset(
+    {"rate_limited", "invalid_request", "authentication", "out_of_credit"}
+)
 
 
 class ProviderOffError(Exception):
@@ -68,6 +75,15 @@ class RunningCall:
         if self.status != "succeeded":
             self.status, self.error_kind = "failed", kind
 
+    def used(self, estimate: Usage) -> Usage:
+        """What to count against the limits. When nobody told us, we assume the worst: otherwise
+        somebody could cancel every answer and never reach a limit."""
+        if self.usage is not None:
+            return self.usage
+        if self.error_kind in NOT_CHARGED and self.first_text_at is None:
+            return Usage(input_tokens=0, output_tokens=0)
+        return estimate
+
     def finished(self, caller: Caller, name: str, model: Model) -> FinishedCall:
         ended_at = self.clock() if self.ended_at is None else self.ended_at
         return FinishedCall(
@@ -93,12 +109,14 @@ class Gateway:
         self,
         providers: Mapping[str, Provider],
         ledger: Ledger,
+        guard: Guard,
         new_retrier: Callable[[], Retrier] = Retrier,
         clock: Callable[[], float] = time.monotonic,
         tracer: Tracer | None = None,
     ) -> None:
         self.providers = providers
         self.ledger = ledger
+        self.guard = guard
         self.new_retrier = new_retrier
         self.clock = clock
         self.tracer = tracer or NoOpTracer()
@@ -112,7 +130,8 @@ class Gateway:
 
     async def complete(self, caller: Caller, request: CompletionRequest) -> CompletionResponse:
         model, provider = self.find(request.model)
-        async with self.recorded(caller, request, model) as call:
+        reservation = await self.guard.admit(caller, request)
+        async with self.recorded(caller, request, model, reservation) as call:
             response = await call.retrier.complete(provider, request)
             call.keep_for_trace(response.text)
             call.succeeded(response.usage)
@@ -123,8 +142,9 @@ class Gateway:
     ) -> AsyncGenerator[StreamEvent]:
         """Close it with aclosing() when you may stop early. That ends the provider's work too."""
         model, provider = self.find(request.model)
+        reservation = await self.guard.admit(caller, request)
         async with (
-            self.recorded(caller, request, model) as call,
+            self.recorded(caller, request, model, reservation) as call,
             aclosing(call.retrier.stream(provider, request)) as events,
         ):
             async for event in events:
@@ -136,9 +156,9 @@ class Gateway:
 
     @asynccontextmanager
     async def recorded(
-        self, caller: Caller, request: CompletionRequest, model: Model
+        self, caller: Caller, request: CompletionRequest, model: Model, reservation: Reservation
     ) -> AsyncIterator[RunningCall]:
-        """Add one row to the ledger and send one trace, however the call ends."""
+        """Add one row to the ledger, send one trace and settle the limits, however it ends."""
         call = RunningCall(self.clock, self.new_retrier(), CallTrace(self.tracer))
         with self.ledger.expect_row():
             try:
@@ -158,13 +178,18 @@ class Gateway:
                 await self.ledger.record(
                     call.finished(caller, request.model, model), content, call.trace
                 )
+                # Last, because a cancelled request may never get here. That does no harm: its
+                # usage is unknown, so there is nothing to give back.
+                await self.guard.settle(reservation, call.used(reservation.estimate))
 
 
 @asynccontextmanager
-async def open_gateway(settings: Settings, engine: AsyncEngine) -> AsyncIterator[Gateway]:
+async def open_gateway(
+    settings: Settings, engine: AsyncEngine, redis: Redis
+) -> AsyncIterator[Gateway]:
     async with open_tracer(settings) as tracer, open_providers(settings) as providers:
         ledger = Ledger(engine, settings.trace_content_mode)
         try:
-            yield Gateway(providers, ledger, tracer=tracer)
+            yield Gateway(providers, ledger, TenantGuard(engine, redis, settings), tracer=tracer)
         finally:
             await ledger.finish()

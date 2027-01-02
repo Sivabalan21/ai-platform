@@ -24,6 +24,7 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.config import Settings
@@ -37,6 +38,7 @@ from app.gateway.service import Gateway, open_gateway
 from app.gateway.types import CompletionRequest, Message, ProviderError
 from app.llmops.trace_payload import TraceContentMode
 from app.llmops.tracing import open_tracer
+from tests.gateway.fake_guard import OpenGuard
 from tests.tenancy.helpers import Tenants, query
 
 MARKER = "private-customer-text"
@@ -123,6 +125,7 @@ def gateway_with(
             "ollama": OllamaProvider("http://ollama.test", http),
         },
         Ledger(engine, mode),
+        OpenGuard(),
         new_retrier=lambda: Retrier(sleep=no_sleep),
         tracer=provider.get_tracer("test"),
     )
@@ -386,6 +389,7 @@ def address(server: FakeLangfuse) -> str:
 async def test_langfuse_gets_the_right_request(
     settings: Settings,
     engine: AsyncEngine,
+    redis: Redis,
     caller: Caller,
     tenants: Tenants,
     monkeypatch: pytest.MonkeyPatch,
@@ -397,7 +401,7 @@ async def test_langfuse_gets_the_right_request(
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: json_lines(*LINES)))
     before = time.time_ns()
     with fake_langfuse() as server:
-        async with open_gateway(with_langfuse(settings, address(server)), engine) as gateway:
+        async with open_gateway(with_langfuse(settings, address(server)), engine, redis) as gateway:
             gateway.providers = {"ollama": OllamaProvider("http://ollama.test", http)}
             assert [event async for event in gateway.stream(caller, LOCAL)]
     after = time.time_ns()
@@ -473,13 +477,14 @@ async def test_a_trace_id_is_never_taken_from_outside(
 async def test_an_unreachable_langfuse_does_not_disturb_calls(
     settings: Settings,
     engine: AsyncEngine,
+    redis: Redis,
     caller: Caller,
     tenants: Tenants,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("app.llmops.tracing.SEND_LIMIT", 0.3)
     broken = with_langfuse(settings, "http://localhost:1")
-    async with open_gateway(broken, engine) as gateway:
+    async with open_gateway(broken, engine, redis) as gateway:
         http = httpx2.AsyncClient(
             transport=httpx2.MockTransport(lambda request: httpx2.Response(200, json=ANSWER))
         )
@@ -489,9 +494,9 @@ async def test_an_unreachable_langfuse_does_not_disturb_calls(
 
 
 async def test_without_keys_there_is_no_trace_id(
-    settings: Settings, engine: AsyncEngine, caller: Caller, tenants: Tenants
+    settings: Settings, engine: AsyncEngine, redis: Redis, caller: Caller, tenants: Tenants
 ) -> None:
-    async with open_gateway(settings, engine) as gateway:
+    async with open_gateway(settings, engine, redis) as gateway:
         http = httpx2.AsyncClient(
             transport=httpx2.MockTransport(lambda request: httpx2.Response(200, json=ANSWER))
         )
