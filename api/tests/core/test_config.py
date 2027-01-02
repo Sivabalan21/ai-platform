@@ -129,3 +129,26 @@ def test_links_in_emails_need_https(
     else:
         with pytest.raises(ValidationError, match="PUBLIC_URL must use https"):
             Settings.model_validate(values)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "access_key", "secret_key", "accepted"),
+    [
+        ("http://localhost:9000", "user", "fragment", True),
+        ("", "", "", True),  # Amazon S3 with the role of the server
+        ("", "user", "", False),
+        ("", "user", "fragment", False),  # a forgotten endpoint
+        ("http://localhost:9000", "", "", False),
+    ],
+)
+def test_storage_settings_are_complete(
+    settings: Settings, endpoint: str, access_key: str, secret_key: str, accepted: bool
+) -> None:
+    changes = {"s3_endpoint": endpoint, "s3_access_key": access_key, "s3_secret_key": secret_key}
+    values = settings.model_dump() | changes
+    if accepted:
+        Settings.model_validate(values)
+    else:
+        with pytest.raises(ValidationError, match="S3_ACCESS_KEY") as error:
+            Settings.model_validate(values)
+        assert "fragment" not in str(error.value)

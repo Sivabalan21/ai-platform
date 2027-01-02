@@ -41,3 +41,9 @@ updates:
     groups:
       actions-minor-and-patch:
         update-types: [minor, patch]
+
+  # CI only checks the syntax, so run `terraform plan` before merging these.
+  - package-ecosystem: terraform
+    directories: [/infra/terraform, /infra/terraform/bootstrap]
+    schedule: { interval: weekly }
+    commit-message: { prefix: "chore(deps)" }

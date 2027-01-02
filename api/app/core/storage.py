@@ -145,10 +145,10 @@ async def open_storage(settings: Settings) -> AsyncIterator[ObjectStorage]:
     """Create the client and always close it. Nothing connects until first use."""
     async with get_session().create_client(
         "s3",
-        endpoint_url=settings.s3_endpoint,
+        endpoint_url=settings.s3_endpoint or None,
         region_name=settings.s3_region,
-        aws_access_key_id=settings.s3_access_key.get_secret_value(),
-        aws_secret_access_key=settings.s3_secret_key.get_secret_value(),
+        aws_access_key_id=settings.s3_access_key.get_secret_value() or None,
+        aws_secret_access_key=settings.s3_secret_key.get_secret_value() or None,
         config=AioConfig(
             signature_version="s3v4",
             s3={"addressing_style": "path"},  # MinIO: the bucket is in the path, not the host name
