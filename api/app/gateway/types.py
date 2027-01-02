@@ -21,6 +21,10 @@ ErrorKind = Literal[
 ]
 # Trying again can help with these. The others would fail the same way, or we cannot tell.
 RETRYABLE: frozenset[ErrorKind] = frozenset({"rate_limited", "timeout", "unavailable"})
+# The provider refused to start, so it does not charge for the call.
+REFUSED: frozenset[ErrorKind] = frozenset(
+    {"rate_limited", "invalid_request", "authentication", "out_of_credit"}
+)
 
 
 def replace_broken_characters(text: str) -> str:
@@ -101,13 +105,22 @@ class ProviderError(Exception):
         kind: ErrorKind,
         status: int | None = None,
         retry_after: float | None = None,
+        *,
+        never_sent: bool = False,
     ) -> None:
         super().__init__(f"{provider}: {kind} (status {status})")
         self.provider = provider
         self.kind = kind
         self.status = status
         self.retry_after = retry_after  # seconds the provider asked us to wait
+        self.never_sent = never_sent  # we could not even connect
 
     @property
     def retryable(self) -> bool:
         return self.kind in RETRYABLE
+
+    @property
+    def may_be_charged(self) -> bool:
+        """After a timeout or a lost connection, the provider may have written a whole answer."""
+        broken = self.kind == "unavailable" and self.status is not None and self.status >= 500
+        return not (self.never_sent or broken or self.kind in REFUSED)

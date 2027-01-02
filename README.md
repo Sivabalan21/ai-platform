@@ -45,6 +45,10 @@ or set the columns `llm_requests_per_minute`, `llm_tokens_per_minute` and `month
 Checks: `make lint`, `make typecheck`, `make test`, and `make e2e` for the browser tests. Before the first
 `make e2e`, run `pnpm --dir web exec playwright install --with-deps --only-shell chromium`.
 
+Behind a proxy or load balancer, set `TRUST_PROXY=true` for the web server and `FORWARDED_ALLOW_IPS` for the API (the
+address of the web server). Otherwise all people share one limit for logins. Without a proxy, never set them.
+[ADR 0006](docs/adr/0006-login-cookies-in-web-server.md) explains why.
+
 ## Planned features
 - **Document assistant (RAG):** answers with citations, filtered by tenant and document permissions
 - **Coding agent:** runs generated code in an isolated sandbox and opens pull requests after human approval

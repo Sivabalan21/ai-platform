@@ -2,7 +2,7 @@
 
 import { type ReactNode, useRef, useState } from "react";
 import { useAction } from "@/lib/hooks";
-import { ErrorNotice } from "./blocks";
+import { ErrorNotice, Notice } from "./blocks";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -24,9 +24,11 @@ export function FormDialog(props: {
   submit: string;
   busyText: string;
   onSubmit: (values: FormData, signal: AbortSignal) => Promise<void>;
+  onCancel: () => void; // load the list again
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const { busy, error, run, clearError } = useAction();
   return (
@@ -35,6 +37,7 @@ export function FormDialog(props: {
       onOpenChange={(next) => {
         if (busy) return;
         clearError();
+        setCancelled(false);
         setOpen(next);
       }}
     >
@@ -51,18 +54,27 @@ export function FormDialog(props: {
             const values = new FormData(event.currentTarget);
             const stop = new AbortController();
             controller.current = stop;
+            setCancelled(false);
             void run(async () => {
               try {
                 await props.onSubmit(values, stop.signal);
               } catch (caught) {
-                if (stop.signal.aborted) return; // cancelled: the form stays as it was
-                throw caught;
+                if (!stop.signal.aborted) throw caught;
+                // The form stays as it was. Cancelling can come a moment too late.
+                setCancelled(true);
+                props.onCancel();
+                return;
               }
               setOpen(false);
             });
           }}
         >
           <ErrorNotice text={error} />
+          {cancelled && (
+            <Notice>
+              Cancelled. Check the list before you try again: it may already be saved.
+            </Notice>
+          )}
           {props.children}
           <Button type="submit" className="w-full" disabled={busy}>
             {busy ? props.busyText : props.submit}

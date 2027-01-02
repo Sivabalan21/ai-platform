@@ -11,6 +11,7 @@ import { apiHeaders, callApi, SHORT_CALL_MS } from "@/server/platform-api";
 import { isFromOurPages, refuseOtherSites } from "@/server/same-origin";
 import {
   forgetLogin,
+  forgetLogout,
   hasTokens,
   refreshTokenOf,
   rememberLogout,
@@ -102,6 +103,7 @@ async function logOut(request: NextRequest): Promise<Response> {
     const answer = await callApi("/auth/logout", { method: "POST", headers, body }, SHORT_CALL_MS);
     // Say so, or somebody on a shared computer would believe that the login is over.
     if (!answer.ok) {
+      forgetLogout(refreshToken);
       return NextResponse.json({ detail: "Logging out did not work, try again" }, { status: 503 });
     }
   }

@@ -119,8 +119,10 @@ async def test_a_request_that_can_never_fit(
     assert provider.requests == []
 
 
-def failed(kind: ErrorKind) -> ProviderError:
-    return ProviderError("anthropic", kind)
+def failed(
+    kind: ErrorKind, status: int | None = None, *, never_sent: bool = False
+) -> ProviderError:
+    return ProviderError("anthropic", kind, status, never_sent=never_sent)
 
 
 @pytest.mark.parametrize(
@@ -130,6 +132,7 @@ def failed(kind: ErrorKind) -> ProviderError:
         (failed("invalid_request"), 0),  # refused by the provider, so free
         (failed("unknown"), 111),  # may have been charged, so the whole estimate counts
         (BrokenStream(("Hel",), failed("rate_limited")), 111),
+        (BrokenStream(("Hel",), failed("unavailable", 529)), 111),
     ],
 )
 async def test_what_counts_against_the_limit(

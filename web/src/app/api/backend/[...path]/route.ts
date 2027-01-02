@@ -55,8 +55,14 @@ async function handle(
   const response = new NextResponse(answer.body, { status: answer.status, headers });
   if (login.state === "ready" && login.renewed) saveRenewal(request, response, login.renewed);
   if (login.state === "ended") forgetLogin(response);
-  // The access token is no longer good. The next request gets a new one, or ends the login.
-  else if (answer.status === 401 && login.state === "ready" && !login.renewed) {
+  // The access token is no longer good. The next request gets a new one, or ends the login. Other
+  // 401 answers, such as a wrong password for an invite, do not have this header.
+  else if (
+    answer.status === 401 &&
+    answer.headers.has("www-authenticate") &&
+    login.state === "ready" &&
+    !login.renewed
+  ) {
     forgetAccess(response);
     response.headers.set("x-login-renewable", "true"); // tells the page to ask again
   }

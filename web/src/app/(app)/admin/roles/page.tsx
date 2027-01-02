@@ -19,6 +19,7 @@ interface Draft {
 
 export default function RolesPage() {
   const canManage = useCan("roles:manage");
+  const mine = useMe().permissions;
   const roles = useData<Role[]>("/roles");
   const permissions = useData<Permission[]>("/permissions");
   const { busy, error, run } = useAction();
@@ -71,7 +72,11 @@ export default function RolesPage() {
               <Button
                 variant="outline"
                 onClick={() =>
-                  setDraft({ name: `${role.name} copy`, permissions: role.permissions })
+                  setDraft({
+                    name: `${role.name} copy`,
+                    // Nobody can give away more than they have.
+                    permissions: role.permissions.filter((name) => mine.includes(name)),
+                  })
                 }
               >
                 Copy
@@ -146,7 +151,7 @@ function RoleForm(props: {
                 type="checkbox"
                 className="mt-0.5 size-4 accent-primary"
                 checked={chosen.has(permission.name)}
-                disabled={!mine.includes(permission.name)}
+                disabled={!mine.includes(permission.name) && !chosen.has(permission.name)}
                 onChange={() => toggle(permission.name)}
               />
               <span>

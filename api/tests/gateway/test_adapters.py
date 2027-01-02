@@ -369,18 +369,25 @@ async def test_status_decides_the_kind(
 
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize(
-    ("failure", "kind"),
+    ("failure", "kind", "may_be_charged"),
     [
-        (httpx2.ReadTimeout("slow"), "timeout"),
-        (httpx2.ConnectError("no network"), "unavailable"),
+        (httpx2.ReadTimeout("slow"), "timeout", True),
+        (httpx2.ConnectTimeout("no answer"), "timeout", False),
+        (httpx2.ConnectError("no network"), "unavailable", False),
+        (httpx2.ReadError("connection lost"), "unavailable", True),
     ],
 )
 async def test_network_failures(
-    network: Network, provider: Provider, failure: Exception, kind: ErrorKind, stream: bool
+    network: Network,
+    provider: Provider,
+    failure: Exception,
+    kind: ErrorKind,
+    may_be_charged: bool,
+    stream: bool,
 ) -> None:
     network.answer = failure
     _, error = await call(provider, stream=stream)
-    assert error.kind == kind
+    assert (error.kind, error.may_be_charged) == (kind, may_be_charged)
 
 
 @pytest.mark.parametrize(

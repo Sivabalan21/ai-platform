@@ -52,11 +52,16 @@ def retry_after(headers: Mapping[str, str]) -> float | None:
     return seconds if 0 <= seconds < float("inf") else None
 
 
+def never_sent(error: BaseException | None) -> bool:
+    """True when we never had a connection, so the provider knows nothing of the call."""
+    return isinstance(error, httpx2.ConnectError | httpx2.ConnectTimeout | httpx2.PoolTimeout)
+
+
 def from_network(provider: str, error: Exception) -> ProviderError | None:
     if isinstance(error, httpx2.TimeoutException):
-        return ProviderError(provider, "timeout")
+        return ProviderError(provider, "timeout", never_sent=never_sent(error))
     if isinstance(error, httpx2.RequestError):
-        return ProviderError(provider, "unavailable")
+        return ProviderError(provider, "unavailable", never_sent=never_sent(error))
     if isinstance(error, ValueError):  # an answer that we cannot read
         return ProviderError(provider, "unknown")
     return None

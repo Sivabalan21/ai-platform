@@ -29,11 +29,6 @@ from app.gateway.types import (
 )
 from app.llmops.tracing import CallTrace, open_tracer
 
-# The provider refused to start, so it does not charge for the call.
-NOT_CHARGED: frozenset[ErrorKind] = frozenset(
-    {"rate_limited", "invalid_request", "authentication", "out_of_credit"}
-)
-
 
 class ProviderOffError(Exception):
     """The model is in our list, but its provider has no key or address in the settings."""
@@ -50,6 +45,7 @@ class RunningCall:
     # Stays like this only when the call ends without an answer or an error: the user left.
     status: Status = "cancelled"
     error_kind: ErrorKind | None = None
+    is_free: bool = False  # it failed, and no attempt can have cost anything
     usage: Usage | None = None
     first_text_at: float | None = None
     ended_at: float | None = None
@@ -70,17 +66,18 @@ class RunningCall:
     def succeeded(self, usage: Usage) -> None:
         self.status, self.usage, self.ended_at = "succeeded", usage, self.clock()
 
-    def failed(self, kind: ErrorKind) -> None:
+    def failed(self, kind: ErrorKind, *, is_free: bool = False) -> None:
         # A mistake in the reader's code after the last event does not undo the success.
         if self.status != "succeeded":
-            self.status, self.error_kind = "failed", kind
+            self.status, self.error_kind, self.is_free = "failed", kind, is_free
 
     def used(self, estimate: Usage) -> Usage:
         """What to count against the limits and the budget. When nobody told us, we assume the
-        worst: otherwise somebody could cancel every answer and never reach a limit."""
+        worst: otherwise somebody could cancel every answer and never reach a limit. But an outage
+        of the provider must not use up a budget."""
         if self.usage is not None:
             return self.usage
-        if self.error_kind in NOT_CHARGED and self.first_text_at is None:
+        if self.is_free and self.first_text_at is None:
             return Usage(input_tokens=0, output_tokens=0)
         return estimate
 
@@ -167,7 +164,7 @@ class Gateway:
             try:
                 yield call
             except ProviderError as error:
-                call.failed(error.kind)
+                call.failed(error.kind, is_free=not call.retrier.may_be_charged)
                 raise
             except Exception:
                 call.failed("unknown")

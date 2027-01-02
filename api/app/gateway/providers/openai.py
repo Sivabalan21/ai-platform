@@ -10,6 +10,7 @@ from pydantic import SecretStr
 
 from app.gateway.providers.errors import (
     error_kind,
+    never_sent,
     only_provider_errors,
     reading_answer,
     retry_after,
@@ -42,9 +43,9 @@ def from_sdk(error: Exception) -> ProviderError | None:
             retry_after(error.response.headers),
         )
     if isinstance(error, openai.APITimeoutError):
-        return ProviderError(NAME, "timeout")
+        return ProviderError(NAME, "timeout", never_sent=never_sent(error.__cause__))
     if isinstance(error, openai.APIConnectionError):
-        return ProviderError(NAME, "unavailable")
+        return ProviderError(NAME, "unavailable", never_sent=never_sent(error.__cause__))
     if isinstance(error, openai.APIError):  # in the middle of a stream
         return ProviderError(NAME, error_kind(None, error.code, error.type))
     return ProviderError(NAME, "unknown") if isinstance(error, openai.OpenAIError) else None

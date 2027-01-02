@@ -100,6 +100,11 @@ export function rememberLogout(refreshToken: string): void {
   setTimeout(() => loggedOut.delete(refreshToken), 5 * REMEMBER_MS).unref();
 }
 
+/** The logout did not work, so the login goes on. */
+export function forgetLogout(refreshToken: string): void {
+  loggedOut.delete(refreshToken);
+}
+
 /**
  * Put renewed tokens into the cookies, unless the person logged out while the request was running.
  * Its late answer would log them in again.
