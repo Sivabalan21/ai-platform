@@ -36,6 +36,8 @@ class FinishedCall:
     latency_ms: int
     ttft_ms: int | None
     trace_id: str | None = None
+    # The most that it can have cost, when the real cost is unknown
+    estimated_cost_usd: Decimal | None = None
 
 
 @dataclass(frozen=True)

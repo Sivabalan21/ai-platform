@@ -1,20 +1,27 @@
 import asyncio
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy.engine import make_url
 
 from app.core.config import Settings
+from app.core.dependencies import create_redis
 from app.tenancy import seed
 from tests.tenancy.helpers import ORG_A, ORG_B, Tenants, run_sql
 
+# Each test process has its own Redis database. The sample organizations have the same ids in every
+# test, so processes that share one would use up each other's rate limits.
+WORKER = os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw")
+REDIS_DATABASE = 1 + int(WORKER) % 15
 LOCAL_ADMIN_LOGIN = "postgres:postgres"  # local-only placeholder from .env.example
 
 
@@ -25,7 +32,8 @@ def settings() -> Settings:
     database_url = os.environ.get(
         "DATABASE_URL", f"postgresql+asyncpg://{local_login}@localhost:5433/platform"
     )
-    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+    redis_server = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+    redis_url = urlsplit(redis_server)._replace(path=f"/{REDIS_DATABASE}").geturl()
     return Settings(
         database_url=SecretStr(database_url),
         redis_url=SecretStr(redis_url),
@@ -39,9 +47,20 @@ def settings() -> Settings:
         openai_api_key=SecretStr(""),
         ollama_base_url="",
         trace_content_mode="metadata",
+        # Most tests send many requests from one address. Tests about limits set lower ones.
+        llm_requests_per_minute=1_000_000,
+        llm_tokens_per_minute=1_000_000_000,
+        public_requests_per_minute=1_000_000,
+        uploads_per_minute=1_000_000,
         langfuse_public_key=SecretStr(""),
         langfuse_secret_key=SecretStr(""),
     )
+
+
+@pytest.fixture
+async def redis(settings: Settings) -> AsyncIterator[Redis]:
+    async with create_redis(settings) as redis:
+        yield redis
 
 
 def admin_url() -> str:

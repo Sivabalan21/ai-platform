@@ -25,6 +25,7 @@ class LlmCall(Base):
             "cache_write_input_tokens, output_tokens, cost_usd) = 0",
             name="success_has_a_cost",
         ),
+        CheckConstraint("num_nonnulls(cost_usd, estimated_cost_usd) <= 1", name="cost_or_estimate"),
         Index("ix_llm_calls_org_id", "org_id", "created_at"),
     )
 
@@ -44,6 +45,8 @@ class LlmCall(Base):
     cache_write_input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     cost_usd: Mapped[Decimal | None]
+    # The most that the call can have cost. Only when cost_usd is unknown.
+    estimated_cost_usd: Mapped[Decimal | None]
     latency_ms: Mapped[int]
     ttft_ms: Mapped[int | None]  # only for streamed answers
     trace_id: Mapped[str | None]

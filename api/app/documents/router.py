@@ -44,6 +44,7 @@ from app.documents.uploads import (
     storage_key,
     upload_document,
 )
+from app.limits.dependencies import LimitUploads
 from app.projects.projects import NotInProjectError, ProjectNotFoundError
 from app.tenancy.dependencies import TenantSession
 
@@ -164,7 +165,7 @@ def clean_mime_type(content_type: str | None) -> str:
 @router.post(
     "/projects/{project_id}/documents",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[require_permission_briefly("documents:write")],
+    dependencies=[LimitUploads, require_permission_briefly("documents:write")],
     openapi_extra={  # lets /docs offer a file picker, because the handler reads the raw body
         "requestBody": {
             "required": True,

@@ -1,5 +1,6 @@
 """Lets an admin try a prompt against any configured model."""
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from decimal import Decimal
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.auth.context import AuthDep
 from app.auth.fields import RequestBody
 from app.auth.permissions import require_permission_briefly
+from app.gateway.budget import BudgetExceededError, NoBudgetError
 from app.gateway.calls import Caller
 from app.gateway.cost import cost_usd
 from app.gateway.dependencies import GatewayDep
@@ -25,7 +27,10 @@ from app.gateway.types import (
     ProviderError,
     Usage,
 )
+from app.limits.buckets import LimitsUnavailableError, RateLimitedError, TooLargeForLimitError
+from app.limits.dependencies import too_many_requests
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/gateway", tags=["gateway"])
 
 STATUS_BY_KIND: dict[ErrorKind, int] = {
@@ -63,6 +68,31 @@ def gateway_errors() -> Iterator[None]:
     except ProviderOffError:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "The provider of this model is not configured"
+        ) from None
+    except NoBudgetError:
+        raise HTTPException(
+            status.HTTP_402_PAYMENT_REQUIRED,
+            "Paid AI models are not switched on for your organization yet",
+        ) from None
+    except BudgetExceededError as error:
+        # Not 429: clients retry that, and waiting a minute does not help here.
+        raise HTTPException(
+            status.HTTP_402_PAYMENT_REQUIRED,
+            "Your organization has used up its AI budget for this month. "
+            f"It starts again on {error.resets_at:%Y-%m-%d}",
+        ) from None
+    except RateLimitedError as error:
+        raise too_many_requests(error) from None
+    except TooLargeForLimitError:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            "The prompt and max_tokens are more than your organization may use in a minute",
+        ) from None
+    except LimitsUnavailableError:
+        # Without limits nothing would stop the spending, so we do not go on.
+        logger.exception("LLM call refused, because the limits are not available")
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "AI is not available, try again later"
         ) from None
     except ProviderError as error:
         raise HTTPException(

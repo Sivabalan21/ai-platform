@@ -24,6 +24,7 @@ from app.auth.invites import (
 from app.auth.permissions import require_permission
 from app.auth.roles import RoleTooPowerfulError, UnknownRoleError
 from app.core.dependencies import EngineDep, SettingsDep
+from app.limits.dependencies import LimitCaller
 from app.tenancy.dependencies import TenantSession
 
 logger = logging.getLogger(__name__)
@@ -126,7 +127,7 @@ class AcceptInviteResponse(BaseModel):
     organization_id: UUID
 
 
-@router.post("/auth/accept-invite", tags=["auth"])
+@router.post("/auth/accept-invite", tags=["auth"], dependencies=[LimitCaller])
 async def accept(body: AcceptInviteRequest, engine: EngineDep) -> AcceptInviteResponse:
     """Join the organization. After this the person can log in to it."""
     try:

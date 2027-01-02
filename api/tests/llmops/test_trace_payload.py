@@ -48,6 +48,7 @@ def test_metadata_has_every_fact_and_no_text() -> None:
         "cache_write_input_tokens": 0,
         "output_tokens": 5,
         "cost_usd": "0.0000001",  # not 1E-7
+        "estimated_cost_usd": None,
         "latency_ms": 900,
         "ttft_ms": 200,
         "trace_id": "abc",
@@ -81,6 +82,7 @@ def test_the_facts_have_no_place_for_text() -> None:
         "attempts",
         "usage",
         "cost_usd",
+        "estimated_cost_usd",
         "latency_ms",
         "ttft_ms",
         "trace_id",

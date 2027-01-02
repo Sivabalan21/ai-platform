@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.gateway.calls import Caller
+from app.gateway.guard import estimate_usage
 from app.gateway.ledger import Ledger
 from app.gateway.models import LlmCall
 from app.gateway.providers.base import Provider
@@ -29,6 +30,7 @@ from app.gateway.types import (
     Usage,
 )
 from app.tenancy.current_org import set_current_org
+from tests.gateway.fake_guard import OpenGuard
 from tests.gateway.fake_provider import BrokenStream, FakeProvider
 from tests.tenancy.helpers import Tenants, query
 
@@ -41,6 +43,8 @@ USAGE = Usage(
 )
 # 100 x 0.10 + 600 x 0.01 + 300 x 0.125 + 500 x 0.50 = 303.5 per million
 COST = Decimal("0.0003035")
+# What REQUEST can cost at most: 18 input tokens x 0.10 + 10 output tokens x 0.50, per million
+ESTIMATED_COST = Decimal("0.0000068")
 ANSWER = CompletionResponse(
     text=f"Hello {MARKER}", model="claude-exact", finish_reason="stop", usage=USAGE
 )
@@ -102,6 +106,7 @@ def gateway_with(engine: AsyncEngine, provider: Provider, clock: Clock | None = 
     return Gateway(
         {"anthropic": provider},
         Ledger(engine),
+        OpenGuard(),
         new_retrier=lambda: Retrier(sleep=no_sleep),
         clock=clock or Clock(),
     )
@@ -175,10 +180,14 @@ async def test_broken_stream_is_recorded_as_failed(engine: AsyncEngine, caller: 
 
 async def test_leaving_a_stream_early_is_recorded(engine: AsyncEngine, caller: Caller) -> None:
     provider = FakeProvider(ANSWER)
-    async with aclosing(gateway_with(engine, provider).stream(caller, REQUEST)) as events:
+    gateway = gateway_with(engine, provider)
+    async with aclosing(gateway.stream(caller, REQUEST)) as events:
         await anext(events)
     row = await only_row(engine, caller.org_id)
     assert (row.status, row.cost_usd) == ("cancelled", None)
+    # The whole estimate counts, or cancelling every answer would get around the limits.
+    assert row.estimated_cost_usd == ESTIMATED_COST
+    assert cast(OpenGuard, gateway.guard).used == [estimate_usage(REQUEST)]
     assert provider.closed_streams == 1
 
 
@@ -207,6 +216,7 @@ async def test_a_cancelled_request_is_recorded(engine: AsyncEngine, caller: Call
     assert request.cancelled()
     row = await only_row(engine, caller.org_id)
     assert (row.status, row.attempts) == ("cancelled", 1)
+    assert row.estimated_cost_usd == ESTIMATED_COST
 
 
 async def test_somebody_removed_during_the_call_is_still_recorded(
