@@ -8,8 +8,14 @@ import { callerAddress } from "@/server/platform-api";
 const api = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 const TOKENS = { access_token: "new-access", refresh_token: "new-refresh", expires_in: 900 };
 
-beforeEach(() => vi.stubGlobal("fetch", api));
-afterEach(() => void api.mockReset());
+beforeEach(() => {
+  vi.stubGlobal("fetch", api);
+  vi.stubEnv("TRUST_PROXY", "true");
+});
+afterEach(() => {
+  api.mockReset();
+  vi.unstubAllEnvs();
+});
 
 function request(path: string, init: { method?: string; cookie?: string; origin?: string } = {}) {
   const headers = new Headers({ host: "app.test", "x-forwarded-for": "6.6.6.6, 203.0.113.9" });
@@ -105,6 +111,50 @@ test("the API sees the address that our proxy saw, not one the browser made up",
     "203.0.113.9",
   );
   expect(callerAddress(new Headers())).toBeNull();
+  vi.stubEnv("TRUST_PROXY", "");
+  expect(callerAddress(new Headers({ "x-forwarded-for": "6.6.6.6" }))).toBeNull();
+});
+
+test("every kind of request passes the address on", async () => {
+  api.mockImplementation(async () => Response.json(TOKENS));
+  await session("login");
+  await backend("documents", { cookie: "refresh_token=address" }); // a renewal, then the request
+  await google("callback");
+  expect(api).toHaveBeenCalledTimes(4);
+  for (let call = 0; call < 4; call += 1) {
+    expect(sentHeaders(call).get("x-forwarded-for")).toBe("203.0.113.9");
+  }
+});
+
+test("a late answer does not undo a logout", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  api.mockImplementation((url) => {
+    if (url.endsWith("/auth/refresh")) return Promise.resolve(Response.json(TOKENS));
+    if (url.endsWith("/auth/logout")) return Promise.resolve(new Response(null, { status: 204 }));
+    return new Promise((resolve) => (answer = resolve));
+  });
+  const cookie = "refresh_token=leaving";
+  const slow = backend("documents", { cookie });
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+  await session("logout", { method: "POST", cookie });
+  answer(Response.json([]));
+  expect(cookies(await slow)).toBe("");
+});
+
+test("only a refused access token asks the page to try again", async () => {
+  const refused = async () => Response.json({ detail: "no" }, { status: 401 });
+  api.mockImplementation(refused);
+  const expired = await backend("documents", { cookie: "access_token=old" });
+  expect(expired.headers.has("x-login-renewable")).toBe(true);
+  const wrongPassword = await backend("auth/accept-invite", { method: "POST" });
+  expect(wrongPassword.headers.has("x-login-renewable")).toBe(false);
+});
+
+test("a cookie that was never a token is removed", async () => {
+  api.mockImplementation(async () => Response.json({}, { status: 422 }));
+  expect(cookies(await backend("usage", { cookie: "refresh_token=nonsense" }))).toMatch(
+    /refresh_token=;/,
+  );
 });
 
 test("logging out needs the API, because the login lives there", async () => {

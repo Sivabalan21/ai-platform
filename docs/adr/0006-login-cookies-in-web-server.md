@@ -26,9 +26,10 @@ share one renewal. Google returns to the web app, which passes the callback on t
 - A script on our page can still send requests while the page is open, but it cannot take the login away.
 - Cookies are sent automatically, so the web server refuses changes whose `Origin` is not our own address.
 - Shared renewals live in the memory of one process. A second web server needs them in Redis first.
-- The API sees only the web server's address. It gets the real one in `X-Forwarded-For`, which limits logins per
-  address. The API must accept that header only from the web server (`FORWARDED_ALLOW_IPS`), and a proxy in front of
-  the web server must add the address that it sees at the end.
+- The API sees only the web server's address, so by default all people share one limit for logins. Behind a proxy
+  that adds the address it sees at the end of `X-Forwarded-For`, set `TRUST_PROXY=true` for the web server, which
+  then passes that address on. The API must accept the header only from the web server (`FORWARDED_ALLOW_IPS`).
+  Without a proxy, never set it: callers could then make up a new address for every attempt.
 - If the answer to a renewal gets lost, the person has to log in again.
 
 ## Evidence

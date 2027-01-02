@@ -3,7 +3,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { apiHeaders, callApi } from "@/server/platform-api";
 import { isFromOurPages, refuseOtherSites } from "@/server/same-origin";
-import { forgetAccess, forgetLogin, readLogin, saveLogin } from "@/server/session";
+import { forgetAccess, forgetLogin, readLogin, saveRenewal } from "@/server/session";
 
 /**
  * Only what the pages need. Login routes are missing on purpose: they answer with tokens, which
@@ -52,11 +52,12 @@ async function handle(
     if (value !== null) headers.set(name, value);
   }
   const response = new NextResponse(answer.body, { status: answer.status, headers });
-  if (login.state === "ready" && login.renewed) saveLogin(response, login.renewed);
+  if (login.state === "ready" && login.renewed) saveRenewal(request, response, login.renewed);
   if (login.state === "ended") forgetLogin(response);
   // The access token is no longer good. The next request gets a new one, or ends the login.
   else if (answer.status === 401 && login.state === "ready" && !login.renewed) {
     forgetAccess(response);
+    response.headers.set("x-login-renewable", "true"); // tells the page to ask again
   }
   return response;
 }

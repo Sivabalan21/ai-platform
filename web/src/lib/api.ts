@@ -35,8 +35,9 @@ export function json(method: string, body: unknown): RequestInit {
 export async function send(path: string, init?: RequestInit): Promise<Response> {
   const url = `/api/backend${path}`;
   let response = await fetch(url, init);
-  // The access token was refused. The server has dropped it, so the next request renews it.
-  if (response.status === 401) response = await fetch(url, init);
+  // The access token was refused. The server has dropped it, so the next request renews it. Other
+  // 401 answers, such as a wrong password for an invite, would only fail again.
+  if (response.headers.has("x-login-renewable")) response = await fetch(url, init);
   if (!response.ok) throw await errorFrom(response);
   return response;
 }

@@ -1,7 +1,7 @@
 /** The login, kept in cookies that JavaScript in the browser cannot read. See ADR 0006. */
 
 import type { NextRequest, NextResponse } from "next/server";
-import { apiHeaders, callApi } from "./platform-api";
+import { apiHeaders, callApi, SHORT_CALL_MS } from "./platform-api";
 
 const ACCESS = "access_token";
 const REFRESH = "refresh_token";
@@ -66,13 +66,15 @@ const renewals: Map<string, Promise<Renewal>> = ((
 ).loginRenewals ??= new Map());
 
 async function askForRenewal(refreshToken: string, headers: Headers): Promise<Renewal> {
-  const response = await callApi("/auth/refresh", {
+  const init = {
     method: "POST",
     headers: { ...Object.fromEntries(apiHeaders(headers)), "content-type": "application/json" },
     body: JSON.stringify({ refresh_token: refreshToken }),
-  });
+  };
+  const response = await callApi("/auth/refresh", init, SHORT_CALL_MS);
   if (response.ok) return (await response.json()) as Tokens;
-  return response.status === 401 ? "ended" : "unavailable";
+  // 422 means that the cookie holds something that was never a token.
+  return response.status === 401 || response.status === 422 ? "ended" : "unavailable";
 }
 
 function renew(refreshToken: string, headers: Headers): Promise<Renewal> {
@@ -81,11 +83,31 @@ function renew(refreshToken: string, headers: Headers): Promise<Renewal> {
   const renewal = askForRenewal(refreshToken, headers).catch((): Renewal => "unavailable");
   renewals.set(refreshToken, renewal);
   void renewal.then((result) => {
-    // After a failure the next request may try again at once.
-    if (result === "unavailable") renewals.delete(refreshToken);
+    // Remember only what worked. Otherwise made-up cookies could fill the memory.
+    if (typeof result === "string") renewals.delete(refreshToken);
     else setTimeout(() => renewals.delete(refreshToken), REMEMBER_MS).unref();
   });
   return renewal;
+}
+
+/** Refresh tokens that somebody logged out with a moment ago. */
+const loggedOut: Set<string> = ((
+  globalThis as { loggedOutTokens?: Set<string> }
+).loggedOutTokens ??= new Set());
+
+export function rememberLogout(refreshToken: string): void {
+  loggedOut.add(refreshToken);
+  setTimeout(() => loggedOut.delete(refreshToken), 5 * REMEMBER_MS).unref();
+}
+
+/**
+ * Put renewed tokens into the cookies, unless the person logged out while the request was running.
+ * Its late answer would log them in again.
+ */
+export function saveRenewal(request: NextRequest, response: NextResponse, renewed: Tokens): void {
+  const before = refreshTokenOf(request);
+  if (loggedOut.has(renewed.refresh_token) || (before && loggedOut.has(before))) return;
+  saveLogin(response, renewed);
 }
 
 export async function readLogin(request: NextRequest): Promise<Login> {

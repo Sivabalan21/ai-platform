@@ -8,7 +8,7 @@
 
 import { type NextRequest, NextResponse } from "next/server";
 import { googleStepIn, saveGoogleStep } from "@/server/google-step";
-import { apiHeaders, callApi } from "@/server/platform-api";
+import { apiHeaders, callApi, SHORT_CALL_MS } from "@/server/platform-api";
 import { hasTokens, saveLogin } from "@/server/session";
 
 const API_COOKIE = "google_login";
@@ -23,7 +23,11 @@ export async function GET(
   const headers = apiHeaders(request.headers);
   const cookie = request.cookies.get(API_COOKIE);
   if (cookie) headers.set("cookie", `${API_COOKIE}=${cookie.value}`);
-  const answer = await callApi(`/auth/google/${step}${request.nextUrl.search}`, { headers });
+  const answer = await callApi(
+    `/auth/google/${step}${request.nextUrl.search}`,
+    { headers },
+    SHORT_CALL_MS,
+  );
 
   const toPage = (path: string) =>
     // Relative, because behind a proxy this server does not know its own public address.

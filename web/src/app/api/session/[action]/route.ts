@@ -7,9 +7,15 @@ import {
   readGoogleStep,
   saveGoogleStep,
 } from "@/server/google-step";
-import { apiHeaders, callApi } from "@/server/platform-api";
+import { apiHeaders, callApi, SHORT_CALL_MS } from "@/server/platform-api";
 import { isFromOurPages, refuseOtherSites } from "@/server/same-origin";
-import { forgetLogin, hasTokens, refreshTokenOf, saveLogin } from "@/server/session";
+import {
+  forgetLogin,
+  hasTokens,
+  refreshTokenOf,
+  rememberLogout,
+  saveLogin,
+} from "@/server/session";
 
 /** Our name for each way to log in, and the API route behind it. */
 const LOGINS: Record<string, string> = {
@@ -58,7 +64,11 @@ async function logIn(request: NextRequest, path: string, withGoogle: boolean): P
   }
   const headers = apiHeaders(request.headers);
   headers.set("content-type", "application/json");
-  const answer = await callApi(path, { method: "POST", headers, body: JSON.stringify(body) });
+  const answer = await callApi(
+    path,
+    { method: "POST", headers, body: JSON.stringify(body) },
+    SHORT_CALL_MS,
+  );
   const result: unknown = await answer.json().catch(() => null);
 
   if (answer.ok && hasTokens(result)) {
@@ -87,11 +97,9 @@ async function logOut(request: NextRequest): Promise<Response> {
   if (refreshToken) {
     const headers = apiHeaders(request.headers);
     headers.set("content-type", "application/json");
-    const answer = await callApi("/auth/logout", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
+    const body = JSON.stringify({ refresh_token: refreshToken });
+    rememberLogout(refreshToken);
+    const answer = await callApi("/auth/logout", { method: "POST", headers, body }, SHORT_CALL_MS);
     // Say so, or somebody on a shared computer would believe that the login is over.
     if (!answer.ok) {
       return NextResponse.json({ detail: "Logging out did not work, try again" }, { status: 503 });
