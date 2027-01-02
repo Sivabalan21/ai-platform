@@ -39,13 +39,23 @@ test("wrong password, login, upload, download and logout", async ({ page, contex
   expect(cookies.map((cookie) => cookie.name).sort()).toEqual(["access_token", "refresh_token"]);
   expect(cookies.every((cookie) => cookie.httpOnly && cookie.sameSite === "Strict")).toBe(true);
 
-  await page.getByLabel("New project").fill("Browser test");
-  await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("button", { name: "New project" }).click();
+  const create = page.getByRole("dialog", { name: "New project" });
+  await create.getByLabel("Name").fill("Browser test");
+  await create.getByRole("button", { name: "Create project" }).click();
+  await expect(create).toHaveCount(0);
+  await expect(page.getByLabel("Show documents of").locator("option:checked")).toHaveText(
+    "Browser test",
+  );
   const content = Buffer.from("x".repeat(300_000));
-  await page
+  await page.getByRole("button", { name: "Upload" }).click();
+  const upload = page.getByRole("dialog", { name: "Upload a document" });
+  await expect(upload.getByLabel("Project").locator("option:checked")).toHaveText("Browser test");
+  await upload
     .getByLabel("File")
     .setInputFiles({ name: "a report.txt", mimeType: "text/plain", buffer: content });
-  await page.getByRole("button", { name: "Upload" }).click();
+  await upload.getByRole("button", { name: "Upload" }).click();
+  await expect(upload).toHaveCount(0);
   const row = page.getByRole("row", { name: /a report\.txt/ });
   await expect(row).toContainText("293.0 KB");
   const download = page.waitForEvent("download");

@@ -81,11 +81,22 @@ export function ErrorNotice({ text }: { text?: string | null }) {
   return text ? <Notice look="error">{text}</Notice> : null;
 }
 
-export function PageTitle({ title, children }: { title: string; children: ReactNode }) {
+export function PageTitle({
+  title,
+  actions,
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <div className="space-y-1">
-      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-      <p className="text-sm text-muted-foreground">{children}</p>
+    <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="space-y-1">
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <p className="text-sm text-muted-foreground">{children}</p>
+      </div>
+      {actions && <div className="flex gap-2">{actions}</div>}
     </div>
   );
 }

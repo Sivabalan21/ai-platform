@@ -14,6 +14,7 @@ async function expectAccessible(page: Page) {
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`pages meet WCAG AA in ${colorScheme} mode`, async ({ browser }) => {
+    test.slow(); // one test scans many pages
     const page = await (
       await browser.newContext({ colorScheme, reducedMotion: "reduce" })
     ).newPage();
@@ -32,6 +33,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.waitForLoadState("networkidle"); // tables are filled by then
       await expectAccessible(page);
     }
+    await page.goto("/documents");
+    await page.getByRole("button", { name: "Upload" }).click();
+    await page.getByRole("dialog").waitFor();
+    await expectAccessible(page);
     await page.goto("/admin/members");
     await page.getByRole("button", { name: "Remove" }).first().click();
     await page.getByRole("alertdialog").waitFor();
