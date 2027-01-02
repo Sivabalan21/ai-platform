@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.config import Settings
 from app.gateway.calls import Caller
 from app.gateway.guard import TenantGuard, estimate_usage
+from app.gateway.registry import get_model
 from app.gateway.types import (
     CompletionRequest,
     CompletionResponse,
@@ -34,6 +35,7 @@ ANSWER = CompletionResponse(
     finish_reason="stop",
     usage=Usage(input_tokens=20, output_tokens=10),
 )
+MODEL = get_model("claude-haiku-5-5")
 REQUEST = CompletionRequest(
     model="claude-haiku-5-5", messages=(Message(role="user", content="Hi"),), max_tokens=100
 )
@@ -83,10 +85,10 @@ async def test_one_organization_cannot_use_up_the_limit_of_another(
         await set_limits(tenants, org_id, requests=1, tokens=1_000)
     engine = create_async_engine(tenants.app_url)
     guard = TenantGuard(engine, redis, settings)
-    await guard.admit(Caller(tenants.org_a, None, "gateway_test"), REQUEST)
+    await guard.admit(Caller(tenants.org_a, None, "gateway_test"), REQUEST, MODEL)
     with pytest.raises(RateLimitedError):
-        await guard.admit(Caller(tenants.org_a, None, "gateway_test"), REQUEST)
-    await guard.admit(Caller(tenants.org_b, None, "gateway_test"), REQUEST)
+        await guard.admit(Caller(tenants.org_a, None, "gateway_test"), REQUEST, MODEL)
+    await guard.admit(Caller(tenants.org_b, None, "gateway_test"), REQUEST, MODEL)
     await engine.dispose()
 
 

@@ -89,6 +89,7 @@ class Ledger:
                         cache_write_input_tokens=usage and usage.cache_write_input_tokens,
                         output_tokens=usage and usage.output_tokens,
                         cost_usd=call.cost_usd,
+                        estimated_cost_usd=call.estimated_cost_usd,
                         latency_ms=call.latency_ms,
                         ttft_ms=call.ttft_ms,
                         trace_id=call.trace_id,

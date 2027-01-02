@@ -76,15 +76,15 @@ class RunningCall:
             self.status, self.error_kind = "failed", kind
 
     def used(self, estimate: Usage) -> Usage:
-        """What to count against the limits. When nobody told us, we assume the worst: otherwise
-        somebody could cancel every answer and never reach a limit."""
+        """What to count against the limits and the budget. When nobody told us, we assume the
+        worst: otherwise somebody could cancel every answer and never reach a limit."""
         if self.usage is not None:
             return self.usage
         if self.error_kind in NOT_CHARGED and self.first_text_at is None:
             return Usage(input_tokens=0, output_tokens=0)
         return estimate
 
-    def finished(self, caller: Caller, name: str, model: Model) -> FinishedCall:
+    def finished(self, caller: Caller, name: str, model: Model, estimate: Usage) -> FinishedCall:
         ended_at = self.clock() if self.ended_at is None else self.ended_at
         return FinishedCall(
             caller=caller,
@@ -98,6 +98,9 @@ class RunningCall:
             latency_ms=self.ms_until(ended_at),
             ttft_ms=None if self.first_text_at is None else self.ms_until(self.first_text_at),
             trace_id=self.trace.trace_id,
+            estimated_cost_usd=(
+                cost_usd(model, self.used(estimate)) if self.usage is None else None
+            ),
         )
 
     def ms_until(self, moment: float) -> int:
@@ -130,7 +133,7 @@ class Gateway:
 
     async def complete(self, caller: Caller, request: CompletionRequest) -> CompletionResponse:
         model, provider = self.find(request.model)
-        reservation = await self.guard.admit(caller, request)
+        reservation = await self.guard.admit(caller, request, model)
         async with self.recorded(caller, request, model, reservation) as call:
             response = await call.retrier.complete(provider, request)
             call.keep_for_trace(response.text)
@@ -142,7 +145,7 @@ class Gateway:
     ) -> AsyncGenerator[StreamEvent]:
         """Close it with aclosing() when you may stop early. That ends the provider's work too."""
         model, provider = self.find(request.model)
-        reservation = await self.guard.admit(caller, request)
+        reservation = await self.guard.admit(caller, request, model)
         async with (
             self.recorded(caller, request, model, reservation) as call,
             aclosing(call.retrier.stream(provider, request)) as events,
@@ -176,7 +179,9 @@ class Gateway:
                     answer="".join(call.answer) or None,
                 )
                 await self.ledger.record(
-                    call.finished(caller, request.model, model), content, call.trace
+                    call.finished(caller, request.model, model, reservation.estimate),
+                    content,
+                    call.trace,
                 )
                 # Last, because a cancelled request may never get here. That does no harm: its
                 # usage is unknown, so there is nothing to give back.

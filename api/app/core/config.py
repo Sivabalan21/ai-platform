@@ -1,6 +1,7 @@
 """Application settings, read from environment variables or the .env file in the repo root."""
 
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
@@ -77,6 +78,7 @@ class Settings(BaseSettings):
     # LLM limits of an organization, unless it has its own in the database.
     llm_requests_per_minute: int = Field(default=60, gt=0)
     llm_tokens_per_minute: int = Field(default=100_000, gt=0)  # input and output together
+    monthly_budget_usd: Decimal = Field(default=Decimal(10), ge=0)
     # Signup, login and other routes that work without a login, per address
     public_requests_per_minute: int = Field(default=30, gt=0)
     uploads_per_minute: int = Field(default=60, gt=0)  # per person

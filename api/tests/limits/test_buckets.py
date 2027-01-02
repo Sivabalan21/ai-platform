@@ -39,7 +39,8 @@ async def try_take(buckets: Buckets, *takes: Take) -> bool:
 
 async def test_parallel_requests_never_get_more_than_the_limit(redis: Redis, key: str) -> None:
     buckets = Buckets(redis)
-    results = await asyncio.gather(*[try_take(buckets, Take(key, 20)) for _ in range(100)])
+    # Far more than there are connections to Redis. They must wait, not fail.
+    results = await asyncio.gather(*[try_take(buckets, Take(key, 20)) for _ in range(300)])
     # One token takes 3 s to come back, so a slow machine may let one more through.
     assert 20 <= sum(results) <= 21
 

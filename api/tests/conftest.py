@@ -14,6 +14,7 @@ from redis.asyncio import Redis
 from sqlalchemy.engine import make_url
 
 from app.core.config import Settings
+from app.core.dependencies import create_redis
 from app.tenancy import seed
 from tests.tenancy.helpers import ORG_A, ORG_B, Tenants, run_sql
 
@@ -58,7 +59,7 @@ def settings() -> Settings:
 
 @pytest.fixture
 async def redis(settings: Settings) -> AsyncIterator[Redis]:
-    async with Redis.from_url(settings.redis_url.get_secret_value()) as redis:
+    async with create_redis(settings) as redis:
         yield redis
 
 

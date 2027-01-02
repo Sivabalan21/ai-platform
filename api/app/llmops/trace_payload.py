@@ -30,6 +30,9 @@ def build_trace_payload(
         "cache_write_input_tokens": None if usage is None else usage.cache_write_input_tokens,
         "output_tokens": None if usage is None else usage.output_tokens,
         "cost_usd": None if call.cost_usd is None else format(call.cost_usd, "f"),
+        "estimated_cost_usd": (
+            None if call.estimated_cost_usd is None else format(call.estimated_cost_usd, "f")
+        ),
         "latency_ms": call.latency_ms,
         "ttft_ms": call.ttft_ms,
         "trace_id": call.trace_id,
