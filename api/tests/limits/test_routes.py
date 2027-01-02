@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from ipaddress import IPv6Address
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -11,8 +11,10 @@ from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 
+from app.auth.tokens import create_access_token
 from app.limits.dependencies import limit_caller, network_of
 from tests.auth.conftest import LogInAs
+from tests.tenancy.helpers import Tenants, query
 
 WRONG = {"email": "nobody@x.test", "password": "wrong-password"}  # pragma: allowlist secret
 
@@ -52,7 +54,9 @@ async def test_login_still_works_without_redis(
     assert "Rate limits are not available" in caplog.text
 
 
-async def test_too_many_uploads(app: FastAPI, client: AsyncClient, log_in_as: LogInAs) -> None:
+async def test_too_many_uploads(
+    app: FastAPI, client: AsyncClient, log_in_as: LogInAs, tenants: Tenants
+) -> None:
     await log_in_as("admin")
     await app.state.redis.delete(
         *[key async for key in app.state.redis.scan_iter("limit:uploads:*")] or ["none"]
@@ -63,6 +67,15 @@ async def test_too_many_uploads(app: FastAPI, client: AsyncClient, log_in_as: Lo
     refused = await client.post(path, content=b"x")
     assert refused.status_code == 429
     assert "retry-after" in refused.headers
+
+    await log_in_as("engineer")  # a colleague
+    assert (await client.post(path, content=b"x")).status_code == 404
+    [hana] = await query(tenants.admin_url, "SELECT id FROM users WHERE email = 'hana@acme-b.test'")
+    token = create_access_token(
+        app.state.settings.secret_key, user_id=UUID(str(hana)), org_id=tenants.org_b
+    )
+    other = {"Authorization": f"Bearer {token}"}
+    assert (await client.post(path, content=b"x", headers=other)).status_code == 404
 
 
 def test_every_route_that_checks_a_password_or_invite_is_limited(app: FastAPI) -> None:

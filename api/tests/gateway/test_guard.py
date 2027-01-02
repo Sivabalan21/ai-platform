@@ -1,6 +1,7 @@
 """LLM limits per organization, with a fake provider behind the real app (needs `make up`)."""
 
 import asyncio
+from contextlib import aclosing
 from uuid import UUID
 
 import pytest
@@ -146,6 +147,18 @@ async def test_what_counts_against_the_limit(
     await client.post("/gateway/test", json=BODY | {"stream": True})
     left = float(await redis.hget(bucket(tenants.org_a, "tokens"), "left") or "nan")
     assert 1_000 - used <= left <= min(1_000, 1_000 - used + 50)  # it refills meanwhile
+
+
+async def test_cancelled_calls_use_up_the_limit(
+    app: FastAPI, tenants: Tenants, redis: Redis
+) -> None:
+    await set_limits(tenants, tenants.org_a, requests=1_000, tokens=150)
+    use_fake(app, ANSWER, ANSWER)
+    caller = Caller(tenants.org_a, None, "gateway_test")
+    async with aclosing(app.state.gateway.stream(caller, REQUEST)) as events:
+        await anext(events)
+    with pytest.raises(RateLimitedError):
+        await app.state.gateway.complete(caller, REQUEST)
 
 
 async def test_no_llm_calls_without_redis(
