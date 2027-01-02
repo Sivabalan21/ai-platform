@@ -111,7 +111,7 @@ services:
   # It has its own databases, and a MinIO user that cannot reach our documents.
   langfuse-web:
     <<: *langfuse
-    image: langfuse/langfuse:4.106.0
+    image: langfuse/langfuse:4.107.0
     mem_limit: 1536m
     environment:
       <<: *langfuse-env
@@ -126,7 +126,7 @@ services:
 
   langfuse-worker:
     <<: *langfuse
-    image: langfuse/langfuse-worker:4.106.0
+    image: langfuse/langfuse-worker:4.107.0
     environment: *langfuse-env
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3030/api/health"]
