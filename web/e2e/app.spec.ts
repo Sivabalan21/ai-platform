@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { OLLAMA_URL } from "../playwright.config";
+import { API_LOG, OLLAMA_URL } from "../playwright.config";
 
 const PASSWORD = "local sample password"; // pragma: allowlist secret
+const NEW_PASSWORD = "a brand new password"; // pragma: allowlist secret
 
 async function logIn(page: Page, email: string, password = PASSWORD) {
   await page.goto("/login");
@@ -114,4 +115,77 @@ test("an admin sees the budget warning, and a viewer sees no costs", async ({ pa
   await page.goto("/admin/members"); // typing the address does not help
   await expect(alerts(page)).toContainText(/permission|allowed/i);
   await expect(page.getByText("hana@acme-b.test")).toHaveCount(0);
+});
+
+test("an admin manages roles, invites, join requests and members", async ({ page, browser }) => {
+  page.on("dialog", (dialog) => void dialog.accept());
+  await logIn(page, "hana@acme-b.test");
+  await page.getByRole("link", { name: "People" }).click();
+
+  await page.getByRole("link", { name: "Roles" }).click();
+  await page.getByRole("button", { name: "New role" }).click();
+  await page.getByLabel("Name").fill("auditor");
+  await page.getByRole("checkbox", { name: /usage:read/ }).check();
+  await page.getByRole("button", { name: "Save" }).click();
+  const auditor = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "auditor", exact: true }) });
+  await expect(auditor).toContainText("usage:read");
+  await auditor.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("checkbox", { name: /members:read/ }).check();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(auditor).toContainText("members:read, usage:read");
+  const builtIn = page.locator("section", { hasText: "viewer (built in)" });
+  await expect(builtIn.getByRole("button", { name: "Copy" })).toBeVisible();
+  await expect(builtIn.getByRole("button", { name: "Edit" })).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Invites" }).click();
+  await page.getByLabel("Email").fill("nora@example.com");
+  await page.getByLabel("Role").selectOption("auditor");
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(page.getByRole("row", { name: /nora@example\.com/ })).toContainText("auditor");
+  const log = await readFile(API_LOG, "utf8");
+  const token = /invite for nora@example\.com, .*: (\S+)/.exec(log)![1]!;
+  await page.getByRole("button", { name: "Create link" }).click();
+  const joinLink = await page.getByLabel("Link").inputValue();
+
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.goto(`/invite#${token}`);
+  await visitor.getByLabel("Name").fill("Nora");
+  await visitor.getByLabel("Password").fill(NEW_PASSWORD);
+  await visitor.getByRole("button", { name: "Join" }).click();
+  await expect(visitor.getByText("Your account is ready")).toBeVisible();
+  await logIn(visitor, "nora@example.com", NEW_PASSWORD);
+  await expect(visitor.getByRole("banner")).toContainText("Nora (auditor)");
+  await visitor.getByRole("button", { name: "Log out" }).click();
+  await expect(heading(visitor, "Log in")).toBeVisible();
+
+  for (const name of ["Olaf", "Petra"]) {
+    await visitor.goto("/login");
+    await visitor.goto(joinLink);
+    await visitor.getByLabel("Name").fill(name);
+    await visitor.getByLabel("Email").fill(`${name.toLowerCase()}@example.com`);
+    await visitor.getByLabel("Password").fill(NEW_PASSWORD);
+    await visitor.getByRole("button", { name: "Ask to join" }).click();
+    await expect(visitor.getByText("You asked to join Acme B")).toBeVisible();
+  }
+  await page.getByRole("link", { name: "Join requests" }).click();
+  await page.getByRole("row", { name: /Olaf/ }).getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByRole("row", { name: /Olaf/ })).toHaveCount(0);
+  await page.getByRole("row", { name: /Petra/ }).getByRole("button", { name: "Reject" }).click();
+  await expect(page.getByText("Nobody is waiting")).toBeVisible();
+  await logIn(visitor, "olaf@example.com", NEW_PASSWORD);
+  await expect(visitor.getByRole("banner")).toContainText("Olaf (viewer)");
+
+  await page.getByRole("link", { name: "Members" }).click();
+  const olaf = page.getByRole("row", { name: /olaf@example\.com/ });
+  await olaf.getByLabel("Role of Olaf").selectOption("engineer");
+  await visitor.reload();
+  await expect(visitor.getByRole("banner")).toContainText("Olaf (engineer)");
+  await olaf.getByRole("button", { name: "Remove" }).click();
+  await expect(olaf).toHaveCount(0);
+  await visitor.reload();
+  await expect(heading(visitor, "Log in")).toBeVisible();
+  // Nobody can change their own role here, and so lock themselves out.
+  await expect(page.getByRole("row", { name: /hana@/ }).getByRole("button")).toHaveCount(0);
 });

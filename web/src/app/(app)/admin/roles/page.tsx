@@ -1,0 +1,149 @@
+"use client";
+
+import { useState } from "react";
+import { useCan, useMe } from "@/components/shell";
+import { Button, Card, ErrorNotice, Field } from "@/components/ui";
+import { api, json } from "@/lib/api";
+import { useAction, useData } from "@/lib/hooks";
+import type { Permission, Role } from "@/lib/types";
+
+/** What the form starts with. Without an id it creates a role. */
+interface Draft {
+  id?: string;
+  name: string;
+  permissions: string[];
+}
+
+export default function RolesPage() {
+  const canManage = useCan("roles:manage");
+  const roles = useData<Role[]>("/roles");
+  const permissions = useData<Permission[]>("/permissions");
+  const { busy, error, run } = useAction();
+  const [draft, setDraft] = useState<Draft | null>(null);
+
+  const remove = (role: Role) => {
+    if (!window.confirm(`Delete the role ${role.name}?`)) return;
+    void run(async () => {
+      await api(`/roles/${role.id}`, { method: "DELETE" });
+      roles.reload();
+    });
+  };
+
+  return (
+    <>
+      <ErrorNotice text={error ?? roles.error ?? permissions.error} />
+      {canManage && !draft && (
+        <Button onClick={() => setDraft({ name: "", permissions: [] })}>New role</Button>
+      )}
+      {draft && permissions.data && (
+        <RoleForm
+          key={draft.id ?? "new"}
+          draft={draft}
+          all={permissions.data}
+          onCancel={() => setDraft(null)}
+          onSaved={() => {
+            setDraft(null);
+            roles.reload();
+          }}
+        />
+      )}
+      {roles.data?.map((role) => (
+        <Card key={role.id} title={role.built_in ? `${role.name} (built in)` : role.name}>
+          <p className="text-sm text-stone-500">{role.permissions.join(", ") || "Nothing"}</p>
+          {canManage && !draft && (
+            <div className="flex gap-2">
+              <Button
+                look="plain"
+                onClick={() =>
+                  setDraft({ name: `${role.name} copy`, permissions: role.permissions })
+                }
+              >
+                Copy
+              </Button>
+              {!role.built_in && (
+                <>
+                  <Button look="plain" onClick={() => setDraft(role)}>
+                    Edit
+                  </Button>
+                  <Button look="danger" disabled={busy} onClick={() => remove(role)}>
+                    Delete
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </Card>
+      ))}
+    </>
+  );
+}
+
+function RoleForm(props: {
+  draft: Draft;
+  all: Permission[];
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const mine = useMe().permissions;
+  const { busy, error, run } = useAction();
+  const [name, setName] = useState(props.draft.name);
+  const [chosen, setChosen] = useState(new Set(props.draft.permissions));
+  const { id } = props.draft;
+
+  const toggle = (permission: string) => {
+    const next = new Set(chosen);
+    if (!next.delete(permission)) next.add(permission);
+    setChosen(next);
+  };
+
+  return (
+    <Card title={id ? `Edit ${props.draft.name}` : "New role"}>
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            const body = json(id ? "PATCH" : "POST", { name, permissions: [...chosen] });
+            await api(id ? `/roles/${id}` : "/roles", body);
+            props.onSaved();
+          });
+        }}
+      >
+        <ErrorNotice text={error} />
+        <Field
+          label="Name"
+          required
+          maxLength={100}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <fieldset className="space-y-2 text-sm">
+          <legend className="mb-2 font-medium">May do</legend>
+          {props.all.map((permission) => (
+            <label key={permission.name} className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={chosen.has(permission.name)}
+                disabled={!mine.includes(permission.name)}
+                onChange={() => toggle(permission.name)}
+              />
+              <span>
+                <code>{permission.name}</code>{" "}
+                <span className="text-stone-500">{permission.description}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="flex gap-2">
+          <Button type="submit" disabled={busy}>
+            Save
+          </Button>
+          <Button look="plain" onClick={props.onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
