@@ -38,7 +38,8 @@ invites are compared with the email stored in our account.
 - Watch: people without a password cannot use a join link. Their request can be sent but not approved, and an admin has
   to invite them instead. The public route does not explain this, because that would reveal that the account exists.
 - Watch: three more database functions skip row-level security (see ADR 0003).
-- Revisit when signup verifies emails. Accounts with a verified email could then be linked without the password.
+- Update (ADR 0008): signup now confirms emails, so an attacker can no longer register somebody else's address. We
+  still ask for the password once. Linking by email alone is possible now, but is a separate decision.
 
 ## Evidence
 - `api/tests/auth/test_google_login.py`: the password is needed once, a changed email does not change who is logged in,

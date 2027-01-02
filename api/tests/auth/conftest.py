@@ -9,6 +9,7 @@ from pydantic import SecretStr
 from app.auth.tokens import create_access_token
 from app.core.config import Settings
 from app.main import create_app
+from tests.auth.fake_mailer import FakeMailer
 from tests.tenancy.helpers import Tenants, query
 
 type LogInAs = Callable[[str], Awaitable[None]]
@@ -21,6 +22,7 @@ async def app(app_url: str, settings: Settings) -> AsyncIterator[FastAPI]:
         settings.model_copy(update={"database_url": SecretStr(app_url), "app_env": "local"})
     )
     async with app.router.lifespan_context(app):
+        app.state.mailer = FakeMailer()
         yield app
 
 

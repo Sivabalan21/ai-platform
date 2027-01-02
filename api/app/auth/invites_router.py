@@ -1,12 +1,12 @@
 """Routes for inviting people and accepting an invite."""
 
-import logging
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from app.auth.accounts import NewAccountDetailsError, WrongPasswordError
 from app.auth.context import AuthDep, not_authenticated
@@ -21,13 +21,16 @@ from app.auth.invites import (
     create_invite,
     list_open_invites,
 )
-from app.auth.permissions import require_permission
+from app.auth.permissions import require_permission, require_permission_briefly
 from app.auth.roles import RoleTooPowerfulError, UnknownRoleError
-from app.core.dependencies import EngineDep, SettingsDep
+from app.core.dependencies import EngineDep, RedisDep, SettingsDep
+from app.email import messages
+from app.email.limits import limit_emails
+from app.email.mailer import MailerDep, send_or_refuse
 from app.limits.dependencies import LimitCaller
-from app.tenancy.dependencies import TenantSession
+from app.tenancy.dependencies import TenantSession, open_tenant_session
+from app.tenancy.models import User
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -46,18 +49,24 @@ class InviteResponse(BaseModel):
 @router.post(
     "/invites",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[require_permission("members:invite")],
+    dependencies=[require_permission_briefly("members:invite")],
     tags=["members"],
 )
 async def invite(
-    body: InviteRequest, auth: AuthDep, session: TenantSession, settings: SettingsDep
+    body: InviteRequest,
+    auth: AuthDep,
+    engine: EngineDep,
+    redis: RedisDep,
+    settings: SettingsDep,
+    mailer: MailerDep,
 ) -> InviteResponse:
     """Invite somebody by email. Inviting the same email again replaces the earlier invite."""
-    if settings.app_env != "local":
-        # Better than storing an invite that nobody will ever receive.
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Email sending is not set up")
+    await limit_emails(redis, settings, body.email, org_id=auth.org_id)
     try:
-        created = await create_invite(session, auth, email=body.email, role_name=body.role)
+        # Ends before the email is sent, so that a slow mail service holds no locks.
+        async with open_tenant_session(engine, auth) as session:
+            created = await create_invite(session, auth, email=body.email, role_name=body.role)
+            invited_by = await session.scalar(select(User.email).where(User.id == auth.user_id))
     except UnknownRoleError:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "There is no role with this name"
@@ -71,9 +80,14 @@ async def invite(
     except AlreadyMemberError:
         raise HTTPException(status.HTTP_409_CONFLICT, "This person is already a member") from None
 
-    # The secret goes to the invited person, never to the admin who called this route. Until
-    # emails exist, a developer copies it from the log. The check above keeps this local.
-    logger.info("invite for %s, token for POST /auth/accept-invite: %s", body.email, created.token)
+    # The secret goes to the invited person, never to the admin who called this route. The invite
+    # stays when sending fails: the email may still have arrived, and then its link must work.
+    await send_or_refuse(
+        mailer,
+        body.email,
+        messages.invite(settings.public_url, created.token, str(invited_by)),
+        "The invite was saved, but its email could not be sent. Invite this person again later",
+    )
     return InviteResponse(
         id=created.id, email=body.email, role=body.role, expires_at=created.expires_at
     )

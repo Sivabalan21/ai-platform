@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { API_LOG, OLLAMA_URL } from "../playwright.config";
-import { alerts, heading, logIn, logOut } from "./helpers";
+import { OLLAMA_URL } from "../playwright.config";
+import { alerts, emailedLink, heading, logIn, logOut } from "./helpers";
 
 const NEW_PASSWORD = "a brand new password"; // pragma: allowlist secret
 
@@ -118,6 +118,28 @@ test("an admin sees the budget warning, and a viewer sees no costs", async ({ pa
   await expect(page.getByText("$8.50")).toHaveCount(0);
 });
 
+test("signup creates an organization only after the email is confirmed", async ({ page }) => {
+  await page.goto("/signup");
+  await page.getByLabel("Organization").fill("Browser Company");
+  await page.getByLabel("Your name").fill("Rosa");
+  await page.getByLabel("Email").fill("rosa@example.com");
+  await page.getByLabel("Password").fill(NEW_PASSWORD);
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByText("We sent a link to rosa@example.com")).toBeVisible();
+  await logIn(page, "rosa@example.com", NEW_PASSWORD);
+  await expect(page.getByText("Incorrect email or password")).toBeVisible();
+
+  await page.goto(await emailedLink("rosa@example.com"));
+  await page.getByLabel("Password").fill("not what was chosen");
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(alerts(page)).toContainText("not the password you chose");
+  await page.getByLabel("Password").fill(NEW_PASSWORD);
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Your account is ready")).toBeVisible();
+  await logIn(page, "rosa@example.com", NEW_PASSWORD);
+  await expect(page.getByRole("banner")).toContainText("Rosa (admin)");
+});
+
 test("an admin manages roles, invites, join requests and members", async ({ page, browser }) => {
   await logIn(page, "hana@acme-b.test");
   await page.getByRole("link", { name: "People" }).click();
@@ -144,13 +166,12 @@ test("an admin manages roles, invites, join requests and members", async ({ page
   await page.getByLabel("Role").selectOption("auditor");
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await expect(page.getByRole("row", { name: /nora@example\.com/ })).toContainText("auditor");
-  const log = await readFile(API_LOG, "utf8");
-  const token = /invite for nora@example\.com, .*: (\S+)/.exec(log)![1]!;
+  await expect(page.getByText("We sent an invite to nora@example.com")).toBeVisible();
   await page.getByRole("button", { name: "Create link" }).click();
   const joinLink = await page.getByLabel("Link").inputValue();
 
   const visitor = await (await browser.newContext()).newPage();
-  await visitor.goto(`/invite#${token}`);
+  await visitor.goto(await emailedLink("nora@example.com"));
   await visitor.getByLabel("Name").fill("Nora");
   await visitor.getByLabel("Password").fill(NEW_PASSWORD);
   await visitor.getByRole("button", { name: "Join" }).click();
@@ -170,6 +191,16 @@ test("an admin manages roles, invites, join requests and members", async ({ page
     await expect(visitor.getByText("You asked to join Acme B")).toBeVisible();
   }
   await page.getByRole("link", { name: "Join requests" }).click();
+  const olafsRequest = page.getByRole("row", { name: /Olaf/ });
+  await expect(olafsRequest).toContainText("Not confirmed yet");
+  await expect(olafsRequest.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await visitor.goto("/login");
+  await visitor.goto(await emailedLink("olaf@example.com"));
+  await visitor.getByLabel("Password").fill(NEW_PASSWORD);
+  await visitor.getByRole("button", { name: "Confirm" }).click();
+  await expect(visitor.getByText("once somebody at Acme B approves")).toBeVisible();
+  await visitor.goto("/login");
+  await page.reload();
   await page.getByRole("row", { name: /Olaf/ }).getByRole("button", { name: "Approve" }).click();
   await expect(page.getByRole("row", { name: /Olaf/ })).toHaveCount(0);
   await page.getByRole("row", { name: /Petra/ }).getByRole("button", { name: "Reject" }).click();

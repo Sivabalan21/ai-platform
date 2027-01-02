@@ -1,8 +1,6 @@
 """Inviting people and accepting an invite (needs `make up`)."""
 
 import asyncio
-import logging
-import re
 
 import pytest
 from fastapi import FastAPI
@@ -13,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.auth.invites import ACCEPT_INVITE
 from app.auth.tokens import hash_token
 from tests.auth.conftest import LogInAs
-from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask
+from tests.auth.fake_mailer import mailer_of
+from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask, sign_up
 from tests.tenancy.helpers import (
     ALLOW_NO_ADMIN,
     ORG_A,
@@ -35,18 +34,13 @@ async def invite(client: AsyncClient, email: str = NEW, role: str = "engineer") 
     return await client.post("/invites", json={"email": email, "role": role})
 
 
-async def invite_token(
-    client: AsyncClient, caplog: pytest.LogCaptureFixture, email: str = NEW, role: str = "engineer"
-) -> str:
-    """Invite somebody and read the secret from the log, like a developer does."""
-    caplog.clear()
-    with caplog.at_level(logging.INFO, logger="app.auth.invites_router"):
-        response = await invite(client, email, role)
+async def invite_token(client: AsyncClient, email: str = NEW, role: str = "engineer") -> str:
+    """Invite somebody and read the secret from their email."""
+    response = await invite(client, email, role)
     assert response.status_code == 201, response.text
-    match = re.search(r"accept-invite: (\S+)", caplog.text)
-    assert match
-    assert match[1] not in response.text  # the admin must not get it
-    return match[1]
+    token = mailer_of(client).newest_token(response.json()["email"], "/invite")
+    assert token not in response.text  # the admin must not get it
+    return token
 
 
 async def accept(client: AsyncClient, token: str, **body: str) -> Response:
@@ -54,10 +48,10 @@ async def accept(client: AsyncClient, token: str, **body: str) -> Response:
 
 
 async def test_new_person_joins_with_the_invited_role(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog, "Nina@Example.com", "analyst")
+    token = await invite_token(client, "Nina@Example.com", "analyst")
 
     response = await accept(client, token, name="Nina", password=NEW_PASSWORD)
 
@@ -69,10 +63,10 @@ async def test_new_person_joins_with_the_invited_role(
 
 
 async def test_only_the_hash_of_the_secret_is_stored(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
 
     [row] = await query(tenants.admin_url, "SELECT i::text FROM invites i")
     assert NEW in row
@@ -80,10 +74,10 @@ async def test_only_the_hash_of_the_secret_is_stored(
 
 
 async def test_invite_works_once_even_when_used_simultaneously(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
 
     responses = await asyncio.gather(
         *(accept(client, token, name="Nina", password=NEW_PASSWORD) for _ in range(3))
@@ -94,11 +88,11 @@ async def test_invite_works_once_even_when_used_simultaneously(
 
 
 async def test_accepting_deletes_the_open_request_of_the_same_person(
-    tenants: Tenants, client: AsyncClient, link: str, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, link: str
 ) -> None:
     await ask(client, link)
     await ask(client, link, "other@example.com")
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
 
     assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 200
 
@@ -110,8 +104,7 @@ async def test_accepting_deletes_the_open_request_of_the_same_person(
 async def outsider(tenants: Tenants, client: AsyncClient) -> str:
     """Somebody who already has an account, in a company of their own."""
     email = "omar@example.com"
-    account = {"email": email, "password": NEW_PASSWORD}
-    await client.post("/auth/signup", json={"organization_name": "Own", "name": "Omar", **account})
+    await sign_up(client, email)
     return email
 
 
@@ -119,11 +112,10 @@ async def test_invite_cannot_take_over_an_existing_account(
     tenants: Tenants,
     client: AsyncClient,
     log_in_as: LogInAs,
-    caplog: pytest.LogCaptureFixture,
     outsider: str,
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog, outsider)
+    token = await invite_token(client, outsider)
     hashes = "SELECT password_hash FROM user_credentials ORDER BY user_id"
     before = await query(tenants.admin_url, hashes)
 
@@ -158,11 +150,10 @@ async def test_second_acceptance_waits_and_then_finds_the_invite_used(
     app: FastAPI,
     client: AsyncClient,
     log_in_as: LogInAs,
-    caplog: pytest.LogCaptureFixture,
     outsider: str,
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog, outsider)
+    token = await invite_token(client, outsider)
 
     async with app.state.engine.begin() as connection:
         await start_accepting(connection, tenants.admin_url, token, outsider)
@@ -177,11 +168,10 @@ async def test_inviting_somebody_who_is_just_accepting_leaves_no_open_invite(
     app: FastAPI,
     client: AsyncClient,
     log_in_as: LogInAs,
-    caplog: pytest.LogCaptureFixture,
     outsider: str,
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog, outsider)
+    token = await invite_token(client, outsider)
 
     async with app.state.engine.begin() as connection:
         await start_accepting(connection, tenants.admin_url, token, outsider)
@@ -194,11 +184,11 @@ async def test_inviting_somebody_who_is_just_accepting_leaves_no_open_invite(
 
 
 async def test_inviting_again_replaces_the_link_and_the_role(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await log_in_as("admin")
-    first = await invite_token(client, caplog, role="admin")
-    second = await invite_token(client, caplog, role="viewer")
+    first = await invite_token(client, role="admin")
+    second = await invite_token(client, role="viewer")
 
     assert (await accept(client, first, name="Nina", password=NEW_PASSWORD)).status_code == 400
     assert (await accept(client, second, name="Nina", password=NEW_PASSWORD)).status_code == 200
@@ -244,11 +234,10 @@ async def test_invite_that_is_no_longer_valid(
     tenants: Tenants,
     client: AsyncClient,
     log_in_as: LogInAs,
-    caplog: pytest.LogCaptureFixture,
     change: str,
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
     await query(tenants.admin_url, ALLOW_NO_ADMIN, change)
 
     assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 400
@@ -262,11 +251,10 @@ async def test_new_account_needs_a_name_and_a_long_password(
     tenants: Tenants,
     client: AsyncClient,
     log_in_as: LogInAs,
-    caplog: pytest.LogCaptureFixture,
     body: dict[str, str],
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
 
     assert (await accept(client, token, **body)).status_code == 422
     assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 200
@@ -305,14 +293,14 @@ async def test_nobody_can_give_a_role_stronger_than_their_own(
 
 
 async def test_refuses_members_and_unknown_roles(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await log_in_as("admin")
     await query(
         tenants.admin_url,
         f"INSERT INTO roles (org_id, name) VALUES ('{tenants.org_b}', 'Legal')",  # noqa: S608
     )
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
     await accept(client, token, name="Nina", password=NEW_PASSWORD)
 
     assert (await invite(client, NEW)).status_code == 409
@@ -332,17 +320,42 @@ async def test_does_not_reveal_accounts_in_other_companies(
     assert known.json().keys() == unknown.json().keys()
 
 
-async def test_outside_local_development_no_secret_is_logged(
-    app: FastAPI, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+async def test_no_invite_is_saved_while_emails_are_not_set_up(
+    app: FastAPI, tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await log_in_as("admin")
-    app.state.settings = app.state.settings.model_copy(update={"app_env": "production"})
+    app.state.mailer = None
 
-    with caplog.at_level(logging.INFO):
-        response = await invite(client)
+    assert (await invite(client)).status_code == 503
+    assert await query(tenants.admin_url, "SELECT count(*) FROM invites") == [0]
 
-    assert response.status_code == 503
-    assert "accept-invite" not in caplog.text
+
+async def test_failed_email_is_reported_and_the_person_can_be_invited_again(
+    client: AsyncClient, log_in_as: LogInAs
+) -> None:
+    await log_in_as("admin")
+    mailer_of(client).broken = True
+    failed = await invite(client)
+    assert failed.status_code == 503
+    assert "Invite this person again" in failed.json()["detail"]
+
+    mailer_of(client).broken = False
+    token = await invite_token(client)
+    assert (await accept(client, token, name="Nina", password=NEW_PASSWORD)).status_code == 200
+
+
+async def test_email_names_the_inviter_but_not_the_organization(
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
+) -> None:
+    """Anybody can sign up and choose a name, so it could carry a message to strangers."""
+    await log_in_as("admin")
+    await query(tenants.admin_url, "UPDATE organizations SET name = 'See evil.example'")
+
+    await invite(client)
+
+    [(_, message)] = mailer_of(client).sent
+    assert "asha@acme-a.test" in message.text
+    assert "evil" not in message.subject + message.text
 
 
 @pytest.fixture
@@ -374,7 +387,7 @@ def test_app_user_cannot_reopen_or_redirect_an_invite(app_url: str, column: str)
 
 
 async def test_lists_open_invites_of_this_company_only(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await query(
         tenants.admin_url,
@@ -385,7 +398,7 @@ async def test_lists_open_invites_of_this_company_only(
     await log_in_as("admin")
     await invite(client, "first@example.com", "viewer")
     await invite(client, "second@example.com", "pm")
-    accepted = await invite_token(client, caplog)
+    accepted = await invite_token(client)
     await accept(client, accepted, name="Nina", password=NEW_PASSWORD)
 
     response = await client.get("/invites")
@@ -399,11 +412,9 @@ async def test_lists_open_invites_of_this_company_only(
     assert [i["email"] for i in page.json()] == ["first@example.com"]
 
 
-async def test_cancelled_invite_stops_working(
-    client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_cancelled_invite_stops_working(client: AsyncClient, log_in_as: LogInAs) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
     [open_invite] = (await client.get("/invites")).json()
     url = f"/invites/{open_invite['id']}"
 
@@ -416,10 +427,10 @@ async def test_cancelled_invite_stops_working(
 
 
 async def test_accepted_or_foreign_invites_cannot_be_cancelled(
-    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs, caplog: pytest.LogCaptureFixture
+    tenants: Tenants, client: AsyncClient, log_in_as: LogInAs
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog)
+    token = await invite_token(client)
     [open_invite] = (await client.get("/invites")).json()
     await accept(client, token, name="Nina", password=NEW_PASSWORD)
     [foreign] = await query(
@@ -461,11 +472,10 @@ async def test_cancelling_an_invite_that_is_being_accepted(
     app: FastAPI,
     client: AsyncClient,
     log_in_as: LogInAs,
-    caplog: pytest.LogCaptureFixture,
     outsider: str,
 ) -> None:
     await log_in_as("admin")
-    token = await invite_token(client, caplog, outsider)
+    token = await invite_token(client, outsider)
     [open_invite] = (await client.get("/invites")).json()
 
     async with app.state.engine.begin() as connection:

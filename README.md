@@ -39,6 +39,9 @@ make web               # in a second terminal: http://localhost:3001
 Log in as `asha@acme-a.test` (admin) or `fatima@acme-a.test` (viewer). The password of all sample people is
 `PASSWORD` in [seed.py](api/app/tenancy/seed.py).
 
+Locally, emails are written to the log of the API instead of being sent. To confirm a signup or accept an invite, open
+the link from there.
+
 An organization gets 60 LLM requests and 100,000 tokens per minute, and $10 per month. Change the defaults in `.env`,
 or set the columns `llm_requests_per_minute`, `llm_tokens_per_minute` and `monthly_budget_usd` of one organization.
 

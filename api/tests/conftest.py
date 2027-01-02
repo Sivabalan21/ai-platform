@@ -47,12 +47,16 @@ def settings() -> Settings:
         openai_api_key=SecretStr(""),
         ollama_base_url="",
         google_redirect_url="http://localhost:3001/auth/google/callback",
+        public_url="http://localhost:3001",
+        email_from="",  # no test may send a real email
         trace_content_mode="metadata",
         # Most tests send many requests from one address. Tests about limits set lower ones.
         llm_requests_per_minute=1_000_000,
         llm_tokens_per_minute=1_000_000_000,
         public_requests_per_minute=1_000_000,
         uploads_per_minute=1_000_000,
+        emails_per_address_per_hour=1_000_000,
+        emails_per_organization_per_hour=1_000_000,
         langfuse_public_key=SecretStr(""),
         langfuse_secret_key=SecretStr(""),
     )

@@ -1,7 +1,7 @@
 """Routes for asking to join an organization."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -14,18 +14,25 @@ from app.auth.invites import AlreadyMemberError
 from app.auth.join_links import get_join_link, remove_join_link, reset_join_link
 from app.auth.join_requests import (
     AlreadyRequestedError,
+    EmailNotConfirmedError,
     EmailTakenError,
+    InvalidConfirmLinkError,
     InvalidJoinLinkError,
     RequestNotOpenError,
     TooManyRequestsError,
     approve_request,
     ask_to_join,
+    confirm_join_email,
     list_open_requests,
     reject_request,
+    withdraw_request,
 )
 from app.auth.permissions import require_permission
 from app.auth.roles import RoleTooPowerfulError, UnknownRoleError
-from app.core.dependencies import EngineDep, SettingsDep
+from app.core.dependencies import EngineDep, RedisDep, SettingsDep
+from app.email import messages
+from app.email.limits import limit_emails
+from app.email.mailer import MailerDep, send_or_refuse
 from app.limits.dependencies import LimitCaller
 from app.tenancy.dependencies import TenantSession
 
@@ -74,6 +81,7 @@ class AskToJoinRequest(RequestBody):
 
 class AskToJoinResponse(BaseModel):
     organization: str
+    confirm_email: bool  # true when we sent a link that has to be opened first
 
 
 @router.post(
@@ -82,10 +90,19 @@ class AskToJoinResponse(BaseModel):
     tags=["auth"],
     dependencies=[LimitCaller],
 )
-async def ask(body: AskToJoinRequest, engine: EngineDep) -> AskToJoinResponse:
-    """Ask to join. The person can log in to the organization only after somebody approves."""
+async def ask(
+    body: AskToJoinRequest,
+    engine: EngineDep,
+    redis: RedisDep,
+    settings: SettingsDep,
+    mailer: MailerDep,
+) -> AskToJoinResponse:
+    """Ask to join. The person can log in to the organization only after somebody approves.
+
+    Somebody without an account must also confirm their email.
+    """
     try:
-        organization = await ask_to_join(
+        sent = await ask_to_join(
             engine,
             token=body.token.get_secret_value(),
             email=body.email,
@@ -109,20 +126,57 @@ async def ask(body: AskToJoinRequest, engine: EngineDep) -> AskToJoinResponse:
         raise HTTPException(status.HTTP_409_CONFLICT, "You are already a member") from None
     except AlreadyRequestedError:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "There is already an open request for this email"
+            status.HTTP_409_CONFLICT,
+            "There is already an open request for this email. If you did not get our email, try "
+            "again in a few minutes",
         ) from None
     except TooManyRequestsError:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many open requests. Try again later"
         ) from None
-    return AskToJoinResponse(organization=organization)
+    if sent.token is not None:
+        message = messages.confirm_join_request(settings.public_url, sent.token)
+        try:
+            await limit_emails(redis, settings, body.email, org_id=sent.org_id)
+            await send_or_refuse(mailer, body.email, message)
+        except HTTPException:
+            await withdraw_request(engine, sent)
+            raise
+    return AskToJoinResponse(organization=sent.organization, confirm_email=sent.token is not None)
+
+
+class ConfirmJoinRequest(RequestBody):
+    token: SecretToken
+    password: AnyPassword  # the one chosen when asking
+
+
+class ConfirmJoinResponse(BaseModel):
+    organization: str
+
+
+@router.post("/auth/confirm-join", tags=["auth"], dependencies=[LimitCaller])
+async def confirm(body: ConfirmJoinRequest, engine: EngineDep) -> ConfirmJoinResponse:
+    """Confirm the email of a request to join. Somebody still has to approve the request."""
+    try:
+        organization = await confirm_join_email(
+            engine, token=body.token.get_secret_value(), password=body.password
+        )
+    except InvalidConfirmLinkError:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "This link is not valid any more. If you have not used it yet, ask to join again",
+        ) from None
+    except WrongPasswordError:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "This is not the password you chose when asking"
+        ) from None
+    return ConfirmJoinResponse(organization=organization)
 
 
 class OpenRequestResponse(BaseModel):
     id: UUID
     email: str
-    # Always false until we can send emails. Anybody can type somebody else's address.
-    email_verified: Literal[False] = False
+    email_verified: bool  # until then it can be somebody else's address, and nobody can approve
     name: str
     has_account: bool
     created_at: datetime
@@ -155,18 +209,9 @@ class ApproveResponse(BaseModel):
     tags=["members"],
 )
 async def approve(
-    request_id: UUID,
-    body: ApproveRequest,
-    auth: AuthDep,
-    session: TenantSession,
-    settings: SettingsDep,
+    request_id: UUID, body: ApproveRequest, auth: AuthDep, session: TenantSession
 ) -> ApproveResponse:
     """Let the person in with this role. They can log in right away."""
-    if settings.app_env != "local":
-        # Otherwise somebody could type a colleague's email and be let in under their name.
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "Approving needs email checks, not set up yet"
-        )
     try:
         email = await approve_request(session, auth, request_id, body.role)
     except UnknownRoleError:
@@ -180,6 +225,11 @@ async def approve(
         ) from None
     except RequestNotOpenError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No open request with this id") from None
+    except EmailNotConfirmedError:
+        # Otherwise somebody could type a colleague's email and be let in under their name.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This person has not confirmed their email yet"
+        ) from None
     except AlreadyMemberError:
         raise HTTPException(status.HTTP_409_CONFLICT, "This person is already a member") from None
     except EmailTakenError:

@@ -24,7 +24,7 @@ from tests.conftest import LOCAL_ADMIN_LOGIN, temporary_database
 from tests.tenancy.helpers import run_sql
 
 PORT = int(os.environ["E2E_API_PORT"])
-LOG_FILE = os.environ["E2E_API_LOG"]  # the tests read invite tokens from here
+LOG_FILE = os.environ["E2E_API_LOG"]  # the tests read the links in our emails from here
 # Acme B has used 85% of its budget, so its admin must see the warning.
 SPEND = """
     INSERT INTO llm_calls (org_id, feature, provider, model, status, attempts, latency_ms,
@@ -51,6 +51,8 @@ def settings_for(admin_url: str) -> Settings:
         ollama_base_url=os.environ["E2E_OLLAMA_URL"],
         google_client_id="",
         google_client_secret=SecretStr(""),
+        public_url=os.environ["E2E_WEB_URL"],
+        email_from="",  # written to the log, never sent
         trace_content_mode="metadata",
         langfuse_public_key=SecretStr(""),
         langfuse_secret_key=SecretStr(""),
@@ -58,6 +60,8 @@ def settings_for(admin_url: str) -> Settings:
         llm_tokens_per_minute=100_000,
         public_requests_per_minute=1_000,
         uploads_per_minute=1_000,
+        emails_per_address_per_hour=1_000,
+        emails_per_organization_per_hour=1_000,
     )
 
 

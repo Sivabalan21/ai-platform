@@ -127,10 +127,29 @@ class JoinLink(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class SignupRequest(Base):
+    """A signup whose email is not confirmed yet. It becomes an organization with its admin.
+
+    It belongs to no tenant, because none exists yet. The API has no access, as for UserCredential.
+    """
+
+    __tablename__ = "signup_requests"
+    __table_args__ = (CheckConstraint("email = lower(email)", name="email_lowercase"),)
+
+    token_hash: Mapped[str] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(index=True)
+    slug: Mapped[str]
+    org_name: Mapped[str]
+    user_name: Mapped[str]
+    password_hash: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class JoinRequest(Base):
     """Somebody asking to join. It gives no access until a member approves it.
 
-    The API may not read password_hash, so select single columns and never the whole row.
+    The API may not read the two hashes, so select single columns and never the whole row.
     """
 
     __tablename__ = "join_requests"
@@ -155,6 +174,10 @@ class JoinRequest(Base):
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     password_hash: Mapped[str | None]
+    # The secret we emailed. Empty for somebody with an account, and once it was used.
+    email_token_hash: Mapped[str | None] = mapped_column(unique=True)
+    # Only confirm_join_email() in the database can set this.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(server_default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

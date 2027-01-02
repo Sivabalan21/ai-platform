@@ -220,8 +220,7 @@ async def has_password_account(engine: AsyncEngine, person: GooglePerson) -> boo
 async def link_account(engine: AsyncEngine, person: GooglePerson, password: SecretStr) -> UUID:
     """Connect the Google account to the existing account with the same email.
 
-    Signup does not verify emails, so somebody else may have created that account. Only its
-    password shows that both belong to the same person.
+    Only the password shows that both belong to the same person. See ADR 0004.
     """
     user_id = await check_password(engine, person.email, password)
     async with engine.begin() as connection:

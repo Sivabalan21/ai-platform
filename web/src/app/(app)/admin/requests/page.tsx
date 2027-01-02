@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { RoleSelect } from "@/components/role-select";
 import { useCan } from "@/components/shell";
-import { DataTable, ErrorNotice, Notice, Section } from "@/components/blocks";
+import { DataTable, ErrorNotice, Section } from "@/components/blocks";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { api, json } from "@/lib/api";
@@ -26,10 +26,6 @@ export default function RequestsPage() {
   return (
     <Section>
       <ErrorNotice text={error ?? requests.error ?? roles.error} />
-      <Notice look="warning">
-        We do not check emails yet. Anybody can type a colleague&apos;s address, so ask the person
-        before you approve.
-      </Notice>
       <DataTable
         head={["Name", "Email", "Asked", "Role", ""]}
         rows={requests.data}
@@ -41,7 +37,12 @@ export default function RequestsPage() {
           return (
             <TableRow key={request.id}>
               <TableCell>{request.name}</TableCell>
-              <TableCell>{request.email}</TableCell>
+              <TableCell>
+                {request.email}
+                {!request.email_verified && (
+                  <span className="block text-sm text-muted-foreground">Not confirmed yet</span>
+                )}
+              </TableCell>
               <TableCell>{day(request.created_at)}</TableCell>
               <TableCell>
                 <RoleSelect
@@ -54,7 +55,7 @@ export default function RequestsPage() {
               </TableCell>
               <TableCell>
                 <Button
-                  disabled={busy || !roles.data}
+                  disabled={busy || !roles.data || !request.email_verified}
                   onClick={() => answer(request.id, "approve", json("POST", { role }))}
                 >
                   Approve

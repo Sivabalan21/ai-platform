@@ -21,6 +21,7 @@ from app.core.errors import invalid_request
 from app.core.logging import configure_logging
 from app.core.storage import open_storage
 from app.documents.router import router as documents_router
+from app.email.mailer import open_mailer
 from app.gateway.router import router as gateway_router
 from app.gateway.service import open_gateway
 from app.gateway.usage_router import router as usage_router
@@ -40,11 +41,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             open_connections(config) as (engine, redis),
             open_storage(config) as storage,
             open_gateway(config, engine, redis) as gateway,
+            open_mailer(config) as mailer,
         ):
             app.state.engine = engine
             app.state.redis = redis
             app.state.storage = storage
             app.state.gateway = gateway
+            app.state.mailer = mailer
             app.state.google = create_google_client(config, redis)
             yield
 

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.auth.accounts import WrongPasswordError
 from app.auth.context import AuthDep
 from app.auth.fields import (
     AnyPassword,
@@ -24,9 +25,17 @@ from app.auth.login import (
 )
 from app.auth.refresh import InvalidRefreshTokenError, log_out, refresh_login
 from app.auth.roles import permissions_of_member
-from app.auth.signup import EmailTakenError, sign_up
+from app.auth.signup import (
+    EmailTakenError,
+    InvalidSignupLinkError,
+    confirm_signup,
+    request_signup,
+)
 from app.auth.tokens import ACCESS_TOKEN_LIFETIME, TokenPair
-from app.core.dependencies import EngineDep, SettingsDep
+from app.core.dependencies import EngineDep, RedisDep, SettingsDep
+from app.email import messages
+from app.email.limits import limit_emails
+from app.email.mailer import MailerDep, send_or_refuse
 from app.limits.dependencies import LimitCaller
 from app.tenancy.dependencies import TenantSession
 from app.tenancy.models import Membership, Organization, Role, User
@@ -42,16 +51,21 @@ class SignupRequest(RequestBody):
 
 
 class SignupResponse(BaseModel):
-    user_id: UUID
-    organization_id: UUID
-    organization_slug: str
+    email: str  # where the link went, written the way we store it
 
 
-@router.post("/signup", status_code=status.HTTP_201_CREATED, dependencies=[LimitCaller])
-async def signup(body: SignupRequest, engine: EngineDep) -> SignupResponse:
-    """Create an organization. The caller becomes its first admin and can then log in."""
+@router.post("/signup", status_code=status.HTTP_202_ACCEPTED, dependencies=[LimitCaller])
+async def signup(
+    body: SignupRequest,
+    engine: EngineDep,
+    redis: RedisDep,
+    settings: SettingsDep,
+    mailer: MailerDep,
+) -> SignupResponse:
+    """Email a link that creates the organization. Until it is used, nothing exists."""
+    await limit_emails(redis, settings, body.email)
     try:
-        created = await sign_up(
+        token = await request_signup(
             engine,
             org_name=body.organization_name,
             email=body.email,
@@ -59,14 +73,44 @@ async def signup(body: SignupRequest, engine: EngineDep) -> SignupResponse:
             password=body.password,
         )
     except EmailTakenError:
+        raise email_taken() from None
+    await send_or_refuse(mailer, body.email, messages.confirm_signup(settings.public_url, token))
+    return SignupResponse(email=body.email)
+
+
+def email_taken() -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+
+
+class ConfirmRequest(RequestBody):
+    token: SecretToken
+    password: AnyPassword  # the one chosen at signup
+
+
+class ConfirmSignupResponse(BaseModel):
+    user_id: UUID
+    organization_id: UUID
+
+
+@router.post("/confirm-signup", status_code=status.HTTP_201_CREATED, dependencies=[LimitCaller])
+async def confirm(body: ConfirmRequest, engine: EngineDep) -> ConfirmSignupResponse:
+    """Create the organization. The caller becomes its first admin and can then log in."""
+    try:
+        created = await confirm_signup(
+            engine, token=body.token.get_secret_value(), password=body.password
+        )
+    except InvalidSignupLinkError:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "An account with this email already exists"
+            status.HTTP_400_BAD_REQUEST,
+            "This link is not valid any more. Log in if you used it already, or sign up again",
         ) from None
-    return SignupResponse(
-        user_id=created.user_id,
-        organization_id=created.org_id,
-        organization_slug=created.slug,
-    )
+    except WrongPasswordError:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "This is not the password you chose at signup"
+        ) from None
+    except EmailTakenError:
+        raise email_taken() from None
+    return ConfirmSignupResponse(user_id=created.user_id, organization_id=created.org_id)
 
 
 class LoginRequest(RequestBody):

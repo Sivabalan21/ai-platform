@@ -22,7 +22,7 @@ from app.auth.tokens import hash_token
 from app.tenancy.current_org import set_current_org
 from app.tenancy.seed import PASSWORD
 from tests.auth.conftest import LogInAs
-from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask
+from tests.auth.join_helpers import NEW, NEW_PASSWORD, ask, ask_and_confirm, confirm_join
 from tests.tenancy.helpers import Tenants, query, wait_until_blocked
 
 type During = Callable[[str, Awaitable[Response]], Awaitable[Response]]
@@ -178,7 +178,7 @@ async def test_removing_a_member_during_their_token_refresh_does_not_deadlock(
 @pytest.fixture
 async def request_url(client: AsyncClient, ids: dict[str, str], link: str) -> str:
     """An open request from Nina. The client is logged in as Asha."""
-    assert (await ask(client, link)).status_code == 202
+    await ask_and_confirm(client, link)
     [waiting] = (await client.get("/join-requests")).json()
     return f"/join-requests/{waiting['id']}"
 
@@ -207,6 +207,17 @@ async def test_only_the_first_answer_to_a_request_counts(
 
     assert response.status_code == 404
     assert await query(tenants.admin_url, ROLES_OF_NINA) == roles
+
+
+async def test_confirming_the_email_while_the_request_is_rejected(
+    tenants: Tenants, client: AsyncClient, link: str, during: During
+) -> None:
+    await ask(client, link)
+
+    assert (await during(REJECT, confirm_join(client))).status_code == 400
+
+    confirmed = "SELECT email_verified_at IS NOT NULL FROM join_requests"
+    assert await query(tenants.admin_url, confirmed) == [False]
 
 
 async def test_approving_with_a_role_that_is_being_deleted(

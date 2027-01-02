@@ -107,3 +107,25 @@ def test_keys_and_prompts_leave_the_machine_only_encrypted(
         with pytest.raises(ValidationError, match=f"{name.upper()} must use https") as error:
             Settings.model_validate(values)
         assert "fragment" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("app_env", "url", "accepted"),
+    [
+        ("production", "https://app.example.test/", True),
+        ("production", "http://localhost:3001", False),  # the default, so somebody forgot it
+        ("local", "http://localhost:3001", True),
+    ],
+)
+def test_links_in_emails_need_https(
+    settings: Settings, app_env: str, url: str, accepted: bool
+) -> None:
+    values = settings.model_dump() | {"app_env": app_env, "public_url": url}
+    Settings.model_validate(values)  # without emails it does not matter
+
+    values["email_from"] = "noreply@example.test"
+    if accepted:
+        assert not Settings.model_validate(values).public_url.endswith("/")
+    else:
+        with pytest.raises(ValidationError, match="PUBLIC_URL must use https"):
+            Settings.model_validate(values)

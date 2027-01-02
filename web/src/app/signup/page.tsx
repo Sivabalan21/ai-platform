@@ -1,12 +1,21 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { AccountForm } from "@/components/account-form";
-import { Centered } from "@/components/blocks";
+import { Centered, Notice } from "@/components/blocks";
 import { api, json } from "@/lib/api";
 
 export default function SignupPage() {
-  const router = useRouter();
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  if (sentTo !== null) {
+    return (
+      <Centered title="Check your email">
+        <Notice>
+          We sent a link to {sentTo}. Open it within 24 hours to create your organization.
+        </Notice>
+      </Centered>
+    );
+  }
   return (
     <Centered title="Create an organization">
       <AccountForm
@@ -24,8 +33,8 @@ export default function SignupPage() {
           },
         ]}
         onSubmit={async (values) => {
-          await api("/auth/signup", json("POST", values));
-          router.replace("/login?ready");
+          const answer = await api<{ email: string }>("/auth/signup", json("POST", values));
+          setSentTo(answer.email);
         }}
       />
     </Centered>
