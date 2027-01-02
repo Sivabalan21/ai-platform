@@ -26,6 +26,7 @@ const PAGES = [
   { href: "/documents", name: "Documents", needs: "documents:read" },
   { href: "/usage", name: "Usage", needs: "usage:read" },
   { href: "/playground", name: "Playground", needs: "gateway:test" },
+  { href: "/admin/members", name: "People", needs: "members:read" },
 ];
 
 /** The frame of all pages after login. */
