@@ -109,3 +109,14 @@
     @apply font-sans;
   }
 }
+
+/* For people who switched off animations on their computer. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

@@ -50,6 +50,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Remove" }).first().click();
     await page.getByRole("alertdialog").waitFor();
     await expectAccessible(page);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).hover();
+    await expectAccessible(page); // colours change under the mouse
     await page.goto("/documents");
     await page.getByRole("button", { name: "Hana (admin)" }).click();
     await page.getByRole("menu").waitFor();
