@@ -11,12 +11,12 @@ from pydantic import BaseModel, Field
 
 from app.auth.context import AuthDep
 from app.auth.fields import RequestBody
-from app.auth.permissions import require_permission_briefly
+from app.auth.permissions import require_permission, require_permission_briefly
 from app.gateway.budget import BudgetExceededError, NoBudgetError
 from app.gateway.calls import Caller
 from app.gateway.cost import cost_usd
 from app.gateway.dependencies import GatewayDep
-from app.gateway.registry import UnknownModelError, get_model
+from app.gateway.registry import UnknownModelError, get_model, load_models
 from app.gateway.service import ProviderOffError
 from app.gateway.streaming import LlmStreamResponse
 from app.gateway.types import (
@@ -100,6 +100,21 @@ def gateway_errors() -> Iterator[None]:
             STATUS_BY_KIND.get(error.kind, status.HTTP_502_BAD_GATEWAY),
             f"The call to {error.provider} failed: {error.kind}",
         ) from None
+
+
+class ModelResponse(BaseModel):
+    name: str
+    provider: str
+
+
+@router.get("/models", dependencies=[require_permission("gateway:test")])
+async def get_models(gateway: GatewayDep) -> list[ModelResponse]:
+    """The models that work right now, because their provider is set up."""
+    return [
+        ModelResponse(name=name, provider=model.provider)
+        for name, model in load_models().items()
+        if model.provider in gateway.providers
+    ]
 
 
 @router.post(

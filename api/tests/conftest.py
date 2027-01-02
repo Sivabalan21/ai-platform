@@ -46,6 +46,7 @@ def settings() -> Settings:
         anthropic_api_key=SecretStr(""),
         openai_api_key=SecretStr(""),
         ollama_base_url="",
+        google_redirect_url="http://localhost:3001/auth/google/callback",
         trace_content_mode="metadata",
         # Most tests send many requests from one address. Tests about limits set lower ones.
         llm_requests_per_minute=1_000_000,

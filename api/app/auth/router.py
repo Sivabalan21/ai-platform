@@ -23,6 +23,7 @@ from app.auth.login import (
     log_in,
 )
 from app.auth.refresh import InvalidRefreshTokenError, log_out, refresh_login
+from app.auth.roles import permissions_of_member
 from app.auth.signup import EmailTakenError, sign_up
 from app.auth.tokens import ACCESS_TOKEN_LIFETIME, TokenPair
 from app.core.dependencies import EngineDep, SettingsDep
@@ -159,6 +160,7 @@ class MeResponse(BaseModel):
     organization_id: UUID
     organization_name: str
     role: str
+    permissions: list[str]  # so that the web app shows only what will work
 
 
 @router.get("/me")
@@ -185,4 +187,5 @@ async def me(auth: AuthDep, session: TenantSession) -> MeResponse:
         organization_id=auth.org_id,
         organization_name=row.organization_name,
         role=row.role,
+        permissions=sorted(await permissions_of_member(session, auth.user_id)),
     )
