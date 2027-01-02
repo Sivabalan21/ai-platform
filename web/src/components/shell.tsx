@@ -72,7 +72,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <MobileMenu permissions={me.permissions} />
             <span className="truncate text-sm font-medium">{me.organization_name}</span>
             <div className="ml-auto flex items-center gap-2">
-              {me.permissions.includes("settings:manage") && <ContentLogging />}
+              {me.permissions.includes("settings:manage") && <ContentLogging path={path} />}
               <ThemeToggle />
               <UserMenu me={me} busy={logout.busy} onLogOut={logOut} />
             </div>
@@ -80,7 +80,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <main
             id="content"
             tabIndex={-1}
-            className="mx-auto max-w-6xl space-y-6 p-4 outline-none md:p-8"
+            className="mx-auto max-w-6xl scroll-mt-14 space-y-6 p-4 outline-none md:p-8"
           >
             <ErrorNotice text={logout.error} />
             {me.permissions.includes("usage:read") && <BudgetNotice key={path} />}
@@ -94,10 +94,12 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function UserMenu({ me, busy, onLogOut }: { me: Me; busy: boolean; onLogOut: () => void }) {
   return (
-    <DropdownMenu>
+    // Not modal: a small menu should not hide the page from screen readers.
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" disabled={busy}>
-          {me.name} <span className="font-normal text-muted-foreground">({me.role})</span>
+          <span className="max-w-32 truncate sm:max-w-64">{me.name}</span>{" "}
+          <span className="font-normal text-muted-foreground">({me.role})</span>
           <ChevronDownIcon aria-hidden />
         </Button>
       </DropdownMenuTrigger>
@@ -114,23 +116,28 @@ function UserMenu({ me, busy, onLogOut }: { me: Me; busy: boolean; onLogOut: () 
 }
 
 /** Tells admins if questions and answers are recorded, or only facts such as tokens and cost. */
-function ContentLogging() {
-  const { data } = useData<TraceMode>("/settings/tracing");
-  if (!data) return null;
-  const on = data.trace_content_mode === "full";
-  const Icon = on ? EyeIcon : EyeOffIcon;
+function ContentLogging({ path }: { path: string }) {
+  const { data, error, reload } = useData<TraceMode>("/settings/tracing");
+  useEffect(() => reload(), [path, reload]); // somebody else may have changed it
+  if (!data && !error) return null;
+  // Without an answer, never claim that nothing is recorded.
+  const mode = data?.trace_content_mode;
+  const state = mode === "full" ? "on" : mode === "metadata" ? "off" : "unknown";
+  const meaning = {
+    on: "Traces record what people ask and what the AI answers",
+    off: "Traces record tokens, cost and time, but no questions or answers",
+    unknown: "This setting could not be loaded",
+  }[state];
+  const Icon = state === "off" ? EyeOffIcon : EyeIcon;
   return (
     <Badge
       variant="outline"
-      className={`hidden sm:inline-flex ${on ? "border-warning/60" : ""}`}
-      title={
-        on
-          ? "Traces record what people ask and what the AI answers"
-          : "Traces record tokens, cost and time, but no questions or answers"
-      }
+      className={`hidden sm:inline-flex ${state === "off" ? "" : "border-warning/60"}`}
+      title={meaning}
     >
       <Icon aria-hidden />
-      Content logging: {on ? "on" : "off"}
+      Content logging: {state}
+      <span className="sr-only">. {meaning}</span>
     </Badge>
   );
 }

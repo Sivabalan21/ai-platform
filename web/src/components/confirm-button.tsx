@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +25,7 @@ export function ConfirmButton(props: {
   disabled?: boolean;
   onConfirm: () => void;
 }) {
+  const confirmed = useRef(false);
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
@@ -32,14 +33,30 @@ export function ConfirmButton(props: {
           {props.label}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onOpenAutoFocus={() => {
+          confirmed.current = false;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!confirmed.current) return; // the focus goes back to the button
+          // That button is often gone now, together with its row.
+          event.preventDefault();
+          document.getElementById("content")?.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{props.title}</AlertDialogTitle>
           <AlertDialogDescription>{props.children}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep it</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={props.onConfirm}>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => {
+              confirmed.current = true;
+              props.onConfirm();
+            }}
+          >
             {props.label}
           </AlertDialogAction>
         </AlertDialogFooter>

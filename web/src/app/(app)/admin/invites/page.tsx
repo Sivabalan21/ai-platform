@@ -75,6 +75,7 @@ export default function InvitesPage() {
         <DataTable
           head={["Email", "Role", "Invited by", "Valid until", ""]}
           rows={invites.data}
+          failed={Boolean(invites.error)}
           empty="No open invites."
         >
           {(open) => (

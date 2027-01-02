@@ -1,28 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { API_LOG, OLLAMA_URL } from "../playwright.config";
+import { alerts, heading, logIn, logOut } from "./helpers";
 
-const PASSWORD = "local sample password"; // pragma: allowlist secret
 const NEW_PASSWORD = "a brand new password"; // pragma: allowlist secret
-
-async function logIn(page: Page, email: string, password = PASSWORD) {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Log in" }).click();
-}
-
-async function logOut(page: Page) {
-  await page
-    .getByRole("banner")
-    .getByRole("button", { name: /\(\w+\)/ })
-    .click();
-  await page.getByRole("menuitem", { name: "Log out" }).click();
-}
-
-// Only ours. Next.js has a hidden alert outside of main, for screen readers.
-const alerts = (page: Page) => page.getByRole("main").getByRole("alert");
-const heading = (page: Page, name: string) => page.getByRole("heading", { name, level: 1 });
 
 test("wrong password, login, upload, download and logout", async ({ page, context }) => {
   await logIn(page, "asha@acme-a.test", "not the password");
@@ -153,7 +134,7 @@ test("an admin manages roles, invites, join requests and members", async ({ page
   await auditor.getByRole("button", { name: "Edit" }).click();
   await page.getByRole("checkbox", { name: /members:read/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(auditor).toContainText("members:read");
+  await expect(auditor.getByRole("listitem")).toHaveText(["members:read", "usage:read"]);
   const builtIn = page.locator("section", { hasText: "viewerbuilt in" });
   await expect(builtIn.getByRole("button", { name: "Copy" })).toBeVisible();
   await expect(builtIn.getByRole("button", { name: "Edit" })).toHaveCount(0);
@@ -208,6 +189,7 @@ test("an admin manages roles, invites, join requests and members", async ({ page
   await olaf.getByRole("button", { name: "Remove" }).click();
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(olaf).toHaveCount(0);
+  await expect(page.getByRole("main")).toBeFocused(); // not lost with the button
   await visitor.reload();
   await expect(heading(visitor, "Log in")).toBeVisible();
   // Nobody can change their own role here, and so lock themselves out.

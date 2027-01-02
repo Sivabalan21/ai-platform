@@ -54,6 +54,9 @@ export default function RolesPage() {
           title={role.name}
           badge={role.built_in && <Badge variant="secondary">built in</Badge>}
         >
+          {role.permissions.length === 0 && (
+            <p className="text-sm text-muted-foreground">May do nothing yet.</p>
+          )}
           <ul aria-label="Permissions" className="flex flex-wrap gap-1.5">
             {role.permissions.map((permission) => (
               <li key={permission}>

@@ -39,6 +39,7 @@ export default function MembersPage() {
       <DataTable
         head={["Name", "Email", "Role", "Since", ""]}
         rows={members.data}
+        failed={Boolean(members.error)}
         empty="Nobody else here."
       >
         {(member) => (

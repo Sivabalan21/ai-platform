@@ -20,7 +20,8 @@ use. `blocks.tsx` puts them together for our pages. Colours are variables in `gl
 indigo accent. Red and amber appear only where they mean something.
 
 ## Consequences
-- Dialogs, menus and the slide-out menu work with a keyboard without code of our own.
+- Radix handles the keyboard in dialogs and menus. We only decide where the focus goes when the button that opened
+  a dialog is gone afterwards.
 - To add a component, run `pnpm dlx shadcn@latest add <name>` in `web/` and review the code like any other. The tool
   may add packages, so check `package.json` too. We removed the `shadcn` package itself: we needed two CSS rules
   from it, and they are now in `globals.css`. A new component may need another one.
@@ -30,4 +31,5 @@ indigo accent. Red and amber appear only where they mean something.
 - The automatic check finds only part of all accessibility problems. New pages still need a try with the keyboard.
 
 ## Evidence
-`web/e2e/accessibility.spec.ts` checks the pages against WCAG AA in light and dark mode.
+`web/e2e/accessibility.spec.ts` checks the pages, the dialogs and the phone menu against WCAG AA in light and
+dark mode. It does not cover `/login/google`, which needs an answer from Google first.

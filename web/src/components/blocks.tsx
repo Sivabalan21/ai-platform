@@ -127,15 +127,17 @@ export function Section({
   );
 }
 
-/** Without rows it is still loading. */
+/** Without rows it is still loading, unless that failed. The page says why it failed. */
 export function DataTable<Row>({
   head,
   rows,
+  failed = false,
   empty,
   children,
 }: {
   head: string[];
   rows?: Row[];
+  failed?: boolean;
   empty: string;
   children: (row: Row) => ReactNode;
 }) {
@@ -152,10 +154,17 @@ export function DataTable<Row>({
       </TableHeader>
       <TableBody>
         {rows?.map(children)}
-        {!rows?.length && (
+        {!rows?.length && !failed && (
           <TableRow className="hover:bg-transparent">
             <TableCell colSpan={head.length} className="py-6 text-center text-muted-foreground">
-              {rows ? empty : <Skeleton className="h-4 w-full" />}
+              {rows ? (
+                empty
+              ) : (
+                <>
+                  <span className="sr-only">Loading…</span>
+                  <Skeleton className="h-4 w-full" />
+                </>
+              )}
             </TableCell>
           </TableRow>
         )}

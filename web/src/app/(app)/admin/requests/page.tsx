@@ -33,6 +33,7 @@ export default function RequestsPage() {
       <DataTable
         head={["Name", "Email", "Asked", "Role", ""]}
         rows={requests.data}
+        failed={Boolean(requests.error)}
         empty="Nobody is waiting for an answer."
       >
         {(request) => {

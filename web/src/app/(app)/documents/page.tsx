@@ -83,6 +83,7 @@ export default function DocumentsPage() {
         <DataTable
           head={["Name", "Project", "Size", "Uploaded", "Who can read it", ""]}
           rows={documents.data}
+          failed={Boolean(documents.error)}
           empty={
             canWrite ? "No documents here yet. Upload the first one." : "No documents here yet."
           }
@@ -140,8 +141,9 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
       description="A project groups documents and the people who work with them. You are its first member."
       submit="Create project"
       busyText="Creating…"
-      onSubmit={async (values) => {
-        onCreated(await api<Project>("/projects", json("POST", { name: values.get("name") })));
+      onSubmit={async (values, signal) => {
+        const body = json("POST", { name: values.get("name") });
+        onCreated(await api<Project>("/projects", { ...body, signal }));
       }}
     >
       <Field label="Name" name="name" required maxLength={100} />
@@ -151,7 +153,7 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
 
 function Upload(props: {
   projectId: string;
-  options: React.ReactNode;
+  options?: React.ReactNode[];
   onUploaded: (projectId: string) => void;
 }) {
   return (
@@ -166,7 +168,7 @@ function Upload(props: {
       description="The people in the project can read it."
       submit="Upload"
       busyText="Uploading…"
-      onSubmit={async (values) => {
+      onSubmit={async (values, signal) => {
         const project = values.get("project") as string;
         const file = values.get("file") as File;
         // The file itself is the body, so the browser sends it from disk piece by piece.
@@ -174,11 +176,19 @@ function Upload(props: {
           method: "POST",
           headers: { "content-type": file.type || "application/octet-stream" },
           body: file,
+          signal,
         });
         props.onUploaded(project);
       }}
     >
-      <Select label="Project" name="project" required defaultValue={props.projectId}>
+      {/* The key applies the default again once the projects have arrived. */}
+      <Select
+        key={props.options?.length}
+        label="Project"
+        name="project"
+        required
+        defaultValue={props.projectId}
+      >
         <option value="">Choose a project</option>
         {props.options}
       </Select>

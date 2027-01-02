@@ -1,7 +1,16 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { heading, logIn } from "./helpers";
 
-const PAGES = ["documents", "usage", "playground", "admin/members", "admin/roles", "admin/invites"];
+const PAGES = [
+  "documents",
+  "usage",
+  "playground",
+  "admin/members",
+  "admin/roles",
+  "admin/invites",
+  "admin/requests",
+];
 
 /** Finds what a program can find, such as weak contrast or fields without a name. */
 async function expectAccessible(page: Page) {
@@ -22,12 +31,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     page.on("console", (message) => {
       if (message.type() === "error") problems.push(message.text());
     });
-    await page.goto("/login");
-    await expectAccessible(page);
-    await page.getByLabel("Email").fill("hana@acme-b.test");
-    await page.getByLabel("Password").fill("local sample password"); // pragma: allowlist secret
-    await page.getByRole("button", { name: "Log in" }).click();
-    await page.getByRole("heading", { name: "Documents" }).waitFor();
+    for (const path of ["login", "signup", "join#token", "invite#token"]) {
+      await page.goto(`/${path}`);
+      await expectAccessible(page);
+    }
+    await logIn(page, "hana@acme-b.test");
+    await heading(page, "Documents").waitFor();
     for (const path of PAGES) {
       await page.goto(`/${path}`);
       await page.waitForLoadState("networkidle"); // tables are filled by then
@@ -40,6 +49,17 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/admin/members");
     await page.getByRole("button", { name: "Remove" }).first().click();
     await page.getByRole("alertdialog").waitFor();
+    await expectAccessible(page);
+    await page.goto("/documents");
+    await page.getByRole("button", { name: "Hana (admin)" }).click();
+    await page.getByRole("menu").waitFor();
+    await expectAccessible(page);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto("/documents");
+    await page.waitForLoadState("networkidle");
+    await expectAccessible(page);
+    await page.getByRole("button", { name: "Open the menu" }).click();
+    await page.getByRole("dialog").waitFor();
     await expectAccessible(page);
     expect(problems).toEqual([]);
   });
