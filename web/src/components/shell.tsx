@@ -25,6 +25,7 @@ export function useCan(permission: string): boolean {
 const PAGES = [
   { href: "/documents", name: "Documents", needs: "documents:read" },
   { href: "/usage", name: "Usage", needs: "usage:read" },
+  { href: "/playground", name: "Playground", needs: "gateway:test" },
 ];
 
 /** The frame of all pages after login. */

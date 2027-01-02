@@ -242,3 +242,13 @@ async def test_a_bug_in_the_middle_still_ends_with_an_error_event() -> None:
         [part async for part in to_server_sent_events(TextDelta(text="Hel"), broken())]
     )
     assert read_events(events) == [("text", {"text": "Hel"}), ("error", {"kind": "unknown"})]
+
+
+async def test_only_models_that_work_are_listed(
+    app: FastAPI, client: AsyncClient, log_in_as: LogInAs
+) -> None:
+    use_fake(app)
+    await log_in_as("admin")
+    models = (await client.get("/gateway/models")).json()
+    assert {"name": "claude-haiku-5-5", "provider": "anthropic"} in models
+    assert {model["provider"] for model in models} == {"anthropic"}  # the others have no key
