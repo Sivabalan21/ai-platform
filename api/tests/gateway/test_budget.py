@@ -11,11 +11,12 @@ from httpx import AsyncClient
 from redis.asyncio import Redis
 
 from app.gateway.budget import Budget, month_start, next_month_start
+from app.gateway.calls import Caller
 from app.gateway.registry import load_models
 from app.gateway.types import ProviderError
 from tests.auth.conftest import LogInAs
 from tests.gateway.fake_provider import Outcome
-from tests.gateway.test_guard import ANSWER, BODY, bucket
+from tests.gateway.test_guard import ANSWER, BODY, REQUEST, bucket, failed
 from tests.gateway.test_try_prompt import use_fake
 from tests.tenancy.helpers import Tenants, query
 
@@ -120,6 +121,19 @@ async def test_the_warning_is_logged_once(
     assert (await client.get("/usage")).json()["status"] == "warning"
 
 
+async def test_each_organization_gets_its_own_warning(
+    app: FastAPI, tenants: Tenants, caplog: pytest.LogCaptureFixture
+) -> None:
+    use_fake(app, ANSWER, ANSWER)
+    with caplog.at_level(logging.WARNING):
+        for org_id in (tenants.org_a, tenants.org_b):
+            await set_budget(tenants, org_id, "10")
+            await spend(tenants, org_id, "8")
+            await app.state.gateway.complete(Caller(org_id, None, "gateway_test"), REQUEST)
+    for org_id in (tenants.org_a, tenants.org_b):
+        assert caplog.text.count(f"Organization {org_id} has used") == 1
+
+
 @pytest.mark.parametrize(
     ("outcome", "estimate"),
     [
@@ -145,6 +159,39 @@ async def test_a_call_with_unknown_cost_counts_with_an_estimate(
     assert Decimal(usage["estimated_usd"]) == (estimate or 0)
     if estimate is not None:
         assert Decimal(usage["spent_usd"]) == estimate
+
+
+TIMEOUT = failed("timeout")
+OVERLOADED = failed("unavailable", 529)
+NO_CONNECTION = failed("unavailable", never_sent=True)
+LOST_CONNECTION = failed("unavailable")
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "is_free"),
+    [
+        ([OVERLOADED] * 3, True),
+        ([NO_CONNECTION] * 3, True),
+        ([failed("timeout", never_sent=True)] * 3, True),
+        ([LOST_CONNECTION] * 3, False),  # it may have written an answer that never reached us
+        ([failed("timeout", 504)] * 3, False),
+        ([failed("unavailable", 502)] * 3, False),  # a proxy may have lost the answer
+        ([TIMEOUT, OVERLOADED, NO_CONNECTION], False),  # the first one may be on the bill
+    ],
+)
+async def test_an_outage_does_not_use_up_the_budget(
+    app: FastAPI,
+    client: AsyncClient,
+    log_in_as: LogInAs,
+    outcomes: list[Outcome],
+    is_free: bool,
+) -> None:
+    provider = use_fake(app, *outcomes)
+    await log_in_as("admin")
+    await client.post("/gateway/test", json=BODY)
+    assert len(provider.requests) == 3
+    spent = Decimal((await client.get("/usage")).json()["spent_usd"])
+    assert (spent == 0) is is_free
 
 
 async def test_usage(client: AsyncClient, log_in_as: LogInAs, tenants: Tenants) -> None:

@@ -28,6 +28,7 @@ class Retrier:
     random: Callable[[], float] = random.random
     clock: Callable[[], float] = time.monotonic
     attempts: int = 0
+    may_be_charged: bool = False  # for at least one failed attempt
     started_at: float = field(init=False)
 
     def __post_init__(self) -> None:
@@ -62,6 +63,7 @@ class Retrier:
                 await self.wait_or_give_up(error)
 
     async def wait_or_give_up(self, error: ProviderError) -> None:
+        self.may_be_charged = self.may_be_charged or error.may_be_charged
         delay = self.delay(error)
         too_late = self.clock() - self.started_at + delay > LAST_START
         if not error.retryable or self.attempts >= MAX_ATTEMPTS or too_late:

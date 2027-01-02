@@ -146,12 +146,15 @@ test("a late answer does not undo a logout", async () => {
 });
 
 test("only a refused access token asks the page to try again", async () => {
-  const refused = async () => Response.json({ detail: "no" }, { status: 401 });
-  api.mockImplementation(refused);
+  const headers = { "www-authenticate": "Bearer" };
+  api.mockResolvedValueOnce(Response.json({ detail: "no" }, { status: 401, headers }));
   const expired = await backend("documents", { cookie: "access_token=old" });
   expect(expired.headers.has("x-login-renewable")).toBe(true);
-  const wrongPassword = await backend("auth/accept-invite", { method: "POST" });
+  api.mockResolvedValueOnce(Response.json({ detail: "Wrong password" }, { status: 401 }));
+  const init = { method: "POST", cookie: "access_token=good" }; // logged in to another company
+  const wrongPassword = await backend("auth/accept-invite", init);
   expect(wrongPassword.headers.has("x-login-renewable")).toBe(false);
+  expect(cookies(wrongPassword)).toBe("");
 });
 
 test("a cookie that was never a token is removed", async () => {
@@ -166,6 +169,9 @@ test("logging out needs the API, because the login lives there", async () => {
   api.mockResolvedValueOnce(Response.json({}, { status: 500 }));
   const failed = await session("logout", init);
   expect([failed.status, cookies(failed)]).toEqual([503, ""]);
+  // The person keeps working, so a renewal must still be saved.
+  api.mockResolvedValueOnce(Response.json(TOKENS)).mockResolvedValueOnce(Response.json([]));
+  expect(cookies(await backend("documents", { cookie: init.cookie }))).toContain("new-refresh");
 
   api.mockResolvedValueOnce(new Response(null, { status: 204 }));
   expect(cookies(await session("logout", init))).toMatch(/refresh_token=;/);

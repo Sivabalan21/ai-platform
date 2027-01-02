@@ -50,6 +50,7 @@ export default function DocumentsPage() {
           <>
             {canCreate && (
               <NewProject
+                onCancel={projects.reload}
                 onCreated={(project) => {
                   projects.reload();
                   show(project.id);
@@ -60,6 +61,7 @@ export default function DocumentsPage() {
               <Upload
                 projectId={projectId}
                 options={options}
+                onCancel={documents.reload}
                 onUploaded={(id) => {
                   show(id);
                   documents.reload();
@@ -128,7 +130,13 @@ export default function DocumentsPage() {
   );
 }
 
-function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
+function NewProject({
+  onCancel,
+  onCreated,
+}: {
+  onCancel: () => void;
+  onCreated: (project: Project) => void;
+}) {
   return (
     <FormDialog
       trigger={
@@ -141,6 +149,7 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
       description="A project groups documents and the people who work with them. You are its first member."
       submit="Create project"
       busyText="Creating…"
+      onCancel={onCancel}
       onSubmit={async (values, signal) => {
         const body = json("POST", { name: values.get("name") });
         onCreated(await api<Project>("/projects", { ...body, signal }));
@@ -154,6 +163,7 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
 function Upload(props: {
   projectId: string;
   options?: React.ReactNode[];
+  onCancel: () => void;
   onUploaded: (projectId: string) => void;
 }) {
   return (
@@ -168,6 +178,7 @@ function Upload(props: {
       description="The people in the project can read it."
       submit="Upload"
       busyText="Uploading…"
+      onCancel={props.onCancel}
       onSubmit={async (values, signal) => {
         const project = values.get("project") as string;
         const file = values.get("file") as File;

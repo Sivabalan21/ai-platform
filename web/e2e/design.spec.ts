@@ -28,6 +28,7 @@ test("a form stays open with its values when sending fails or is cancelled", asy
   await upload.getByRole("button", { name: "Cancel" }).click();
   await expect(upload.getByRole("button", { name: "Upload" })).toBeEnabled();
   await expect(upload.getByRole("alert")).toHaveCount(0);
+  await expect(upload.getByRole("status")).toContainText("It may already be saved");
   await page.keyboard.press("Escape");
   await expect(upload).toHaveCount(0);
 });
@@ -91,4 +92,21 @@ test("replacing a link and deleting a role need a second click", async ({ page }
   await role.getByRole("button", { name: "Delete" }).click();
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(role).toHaveCount(0);
+});
+
+test("a copied role holds only what the person may give", async ({ page }) => {
+  await page.route("**/api/backend/auth/me", async (route) => {
+    const me = (await (await route.fetch()).json()) as { permissions: string[] };
+    const permissions = me.permissions.filter((name) => name !== "usage:read");
+    await route.fulfill({ json: { ...me, permissions } });
+  });
+  await logIn(page, "asha@acme-a.test");
+  await page.getByRole("link", { name: "People" }).click();
+  await page.getByRole("link", { name: "Roles" }).click();
+  const admin = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "admin", exact: true }) });
+  await admin.getByRole("button", { name: "Copy" }).click();
+  await expect(page.getByRole("checkbox", { name: /usage:read/ })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /members:read/ })).toBeChecked();
 });

@@ -19,6 +19,7 @@ interface Draft {
 
 export default function RolesPage() {
   const canManage = useCan("roles:manage");
+  const mine = useMe().permissions;
   const roles = useData<Role[]>("/roles");
   const permissions = useData<Permission[]>("/permissions");
   const { busy, error, run } = useAction();
@@ -71,14 +72,22 @@ export default function RolesPage() {
               <Button
                 variant="outline"
                 onClick={() =>
-                  setDraft({ name: `${role.name} copy`, permissions: role.permissions })
+                  setDraft({
+                    name: `${role.name} copy`,
+                    // Nobody can give away more than they have.
+                    permissions: role.permissions.filter((name) => mine.includes(name)),
+                  })
                 }
               >
                 Copy
               </Button>
               {!role.built_in && (
                 <>
-                  <Button variant="outline" onClick={() => setDraft(role)}>
+                  <Button
+                    variant="outline" // The API refuses changes to a role that can do more than the person.
+                    disabled={role.permissions.some((name) => !mine.includes(name))}
+                    onClick={() => setDraft(role)}
+                  >
                     Edit
                   </Button>
                   <ConfirmButton
