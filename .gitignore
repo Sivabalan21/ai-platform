@@ -42,6 +42,7 @@ mlruns/
 *.tfstate
 *.tfstate.*
 *.tfplan
+*.tfbackend
 crash.log
 
 # Private study files (symlinks to ai-platform-notes)

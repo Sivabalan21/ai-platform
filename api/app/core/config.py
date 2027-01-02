@@ -59,11 +59,12 @@ class Settings(BaseSettings):
     redis_url: SecretStr
     # Signs access tokens. Anyone who knows it can log in as any user of any organization.
     secret_key: SecretStr = Field(min_length=32)
-    # Object storage for uploaded files
-    s3_endpoint: str
+    # Object storage for uploaded files. Without an endpoint this is Amazon S3. Without keys, the
+    # credentials come from the role of the server, so there is none to store.
+    s3_endpoint: str = ""
     s3_region: str = "us-east-1"  # MinIO accepts this default
-    s3_access_key: SecretStr
-    s3_secret_key: SecretStr
+    s3_access_key: SecretStr = SecretStr("")
+    s3_secret_key: SecretStr = SecretStr("")
     s3_bucket: str
     # Google login is off while the first two are empty.
     google_client_id: str = ""
@@ -131,6 +132,15 @@ class Settings(BaseSettings):
         for name, url in addresses.items():
             if url and self.app_env != "local" and not encrypted_or_internal(url):
                 raise ValueError(f"{name} must use https, unless it is on the same machine")
+        return self
+
+    @model_validator(mode="after")
+    def storage_must_be_complete(self) -> Self:
+        keys = (self.s3_access_key.get_secret_value(), self.s3_secret_key.get_secret_value())
+        if any((self.s3_endpoint, *keys)) and not all((self.s3_endpoint, *keys)):
+            raise ValueError(
+                "set S3_ENDPOINT, S3_ACCESS_KEY and S3_SECRET_KEY, or none of them on Amazon S3"
+            )
         return self
 
     @model_validator(mode="after")
