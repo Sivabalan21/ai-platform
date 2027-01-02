@@ -2,7 +2,8 @@
 
 import { type ReactNode, useState } from "react";
 import { useAction } from "@/lib/hooks";
-import { Button, ErrorNotice, Field } from "./ui";
+import { ErrorNotice, Field } from "./blocks";
+import { Button } from "./ui/button";
 
 export interface AccountField {
   name: string;

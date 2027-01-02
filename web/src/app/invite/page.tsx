@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { AccountForm } from "@/components/account-form";
-import { Button, Centered, Notice } from "@/components/ui";
+import { Centered, Notice } from "@/components/blocks";
+import { Button } from "@/components/ui/button";
 import { api, json } from "@/lib/api";
 import { useHash } from "@/lib/hooks";
 import { rememberInvite } from "@/lib/invite";
@@ -37,7 +38,7 @@ export default function InvitePage() {
         }}
       />
       <Button
-        look="plain"
+        variant="outline"
         className="w-full"
         onClick={() => {
           rememberInvite(token);

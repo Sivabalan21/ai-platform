@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { ConfirmButton } from "@/components/confirm-button";
 import { RoleSelect } from "@/components/role-select";
 import { useCan } from "@/components/shell";
-import { Button, Card, ErrorNotice, Field, Notice, Table } from "@/components/ui";
+import { DataTable, ErrorNotice, Field, Notice, Section } from "@/components/blocks";
+import { Button } from "@/components/ui/button";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { api, json } from "@/lib/api";
 import { day } from "@/lib/format";
 import { useAction, useData } from "@/lib/hooks";
@@ -42,7 +45,7 @@ export default function InvitesPage() {
           open <code>/invite#token</code>.
         </Notice>
       )}
-      <Card title="Invite somebody">
+      <Section title="Invite somebody">
         <form
           className="grid items-end gap-4 md:grid-cols-[2fr_1fr_auto]"
           onSubmit={(event) => {
@@ -67,24 +70,29 @@ export default function InvitesPage() {
             Invite
           </Button>
         </form>
-      </Card>
-      <Card title="Open invites">
-        <Table head={["Email", "Role", "Invited by", "Valid until", ""]}>
-          {invites.data?.map((open) => (
-            <tr key={open.id}>
-              <td>{open.email}</td>
-              <td>{open.role}</td>
-              <td>{open.invited_by}</td>
-              <td>{day(open.expires_at)}</td>
-              <td>
-                <Button look="danger" disabled={busy} onClick={() => cancel(open.id)}>
+      </Section>
+      <Section title="Open invites">
+        <DataTable
+          head={["Email", "Role", "Invited by", "Valid until", ""]}
+          rows={invites.data}
+          failed={Boolean(invites.error)}
+          empty="No open invites."
+        >
+          {(open) => (
+            <TableRow key={open.id}>
+              <TableCell>{open.email}</TableCell>
+              <TableCell>{open.role}</TableCell>
+              <TableCell>{open.invited_by}</TableCell>
+              <TableCell>{day(open.expires_at)}</TableCell>
+              <TableCell>
+                <Button variant="outline" disabled={busy} onClick={() => cancel(open.id)}>
                   Cancel
                 </Button>
-              </td>
-            </tr>
-          ))}
-        </Table>
-      </Card>
+              </TableCell>
+            </TableRow>
+          )}
+        </DataTable>
+      </Section>
       {canManage && <JoinLinkCard />}
     </>
   );
@@ -100,9 +108,9 @@ function JoinLinkCard() {
       link.reload();
     });
   return (
-    <Card title="Join link">
+    <Section title="Join link">
       <ErrorNotice text={error ?? link.error} />
-      <p className="text-sm text-stone-500">
+      <p className="text-sm text-muted-foreground">
         Anybody with this link can ask to join. Somebody here still has to approve.
       </p>
       {token && (
@@ -115,16 +123,32 @@ function JoinLinkCard() {
       )}
       {link.data && (
         <div className="flex gap-2">
-          <Button look="plain" disabled={busy} onClick={() => change("POST")}>
-            {token ? "Replace link" : "Create link"}
-          </Button>
-          {token && (
-            <Button look="danger" disabled={busy} onClick={() => change("DELETE")}>
-              Switch off
+          {token ? (
+            <>
+              <ConfirmButton
+                label="Replace link"
+                title="Replace the join link?"
+                disabled={busy}
+                onConfirm={() => change("POST")}
+              >
+                The old link stops working for everybody who has it.
+              </ConfirmButton>
+              <ConfirmButton
+                label="Switch off"
+                title="Switch off the join link?"
+                disabled={busy}
+                onConfirm={() => change("DELETE")}
+              >
+                Nobody can ask to join with it any more. You can create a new link later.
+              </ConfirmButton>
+            </>
+          ) : (
+            <Button variant="outline" disabled={busy} onClick={() => change("POST")}>
+              Create link
             </Button>
           )}
         </div>
       )}
-    </Card>
+    </Section>
   );
 }

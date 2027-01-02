@@ -1,13 +1,25 @@
 "use client";
 
-import Link from "next/link";
+import { ChevronDownIcon, EyeIcon, EyeOffIcon, LogOutIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect } from "react";
 import { session } from "@/lib/api";
 import { day, usd } from "@/lib/format";
 import { useAction, useData } from "@/lib/hooks";
-import type { Me, Usage } from "@/lib/types";
-import { Button, ErrorNotice, Notice } from "./ui";
+import type { Me, TraceMode, Usage } from "@/lib/types";
+import { ErrorNotice, Notice } from "./blocks";
+import { MobileMenu, Sidebar } from "./navigation";
+import { ThemeToggle } from "./theme-toggle";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 
 const MeContext = createContext<Me | null>(null);
 
@@ -22,13 +34,6 @@ export function useCan(permission: string): boolean {
   return useMe().permissions.includes(permission);
 }
 
-const PAGES = [
-  { href: "/documents", name: "Documents", needs: "documents:read" },
-  { href: "/usage", name: "Usage", needs: "usage:read" },
-  { href: "/playground", name: "Playground", needs: "gateway:test" },
-  { href: "/admin/members", name: "People", needs: "members:read" },
-];
-
 /** The frame of all pages after login. */
 export function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -42,51 +47,98 @@ export function Shell({ children }: { children: ReactNode }) {
 
   if (!me) {
     return (
-      <main className="mx-auto max-w-md p-16">
+      <main className="mx-auto max-w-md p-16 text-sm text-muted-foreground">
         {error && status !== 401 ? <ErrorNotice text={error} /> : <p>Loading…</p>}
       </main>
     );
   }
+  const logOut = () =>
+    logout.run(async () => {
+      await session("logout");
+      router.replace("/login");
+    });
   return (
     <MeContext value={me}>
-      <header className="border-b border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-sm">
-          <span className="font-semibold">{me.organization_name}</span>
-          <nav className="flex flex-wrap gap-4">
-            {PAGES.filter((page) => me.permissions.includes(page.needs)).map((page) => (
-              <Link
-                key={page.href}
-                href={page.href}
-                aria-current={path.split("/")[1] === page.href.split("/")[1] ? "page" : undefined}
-                className="py-1 text-stone-500 hover:text-stone-900 aria-[current]:font-medium aria-[current]:text-teal-700 dark:hover:text-stone-100 dark:aria-[current]:text-teal-400"
-              >
-                {page.name}
-              </Link>
-            ))}
-          </nav>
-          <span className="ml-auto text-stone-500">
-            {me.name} ({me.role})
-          </span>
-          <Button
-            look="plain"
-            disabled={logout.busy}
-            onClick={() =>
-              logout.run(async () => {
-                await session("logout");
-                router.replace("/login");
-              })
-            }
+      <a
+        href="#content"
+        className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+      >
+        Skip to the content
+      </a>
+      <div className="flex min-h-svh">
+        <Sidebar permissions={me.permissions} />
+        <div className="min-w-0 flex-1">
+          <header className="sticky top-0 z-10 flex h-14 items-center gap-2 border-b bg-background px-4">
+            <MobileMenu permissions={me.permissions} />
+            <span className="truncate text-sm font-medium">{me.organization_name}</span>
+            <div className="ml-auto flex items-center gap-2">
+              {me.permissions.includes("settings:manage") && <ContentLogging path={path} />}
+              <ThemeToggle />
+              <UserMenu me={me} busy={logout.busy} onLogOut={logOut} />
+            </div>
+          </header>
+          <main
+            id="content"
+            tabIndex={-1}
+            className="mx-auto max-w-6xl scroll-mt-14 space-y-6 p-4 outline-none md:p-8"
           >
-            Log out
-          </Button>
+            <ErrorNotice text={logout.error} />
+            {me.permissions.includes("usage:read") && <BudgetNotice key={path} />}
+            {children}
+          </main>
         </div>
-      </header>
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
-        <ErrorNotice text={logout.error} />
-        {me.permissions.includes("usage:read") && <BudgetNotice key={path} />}
-        {children}
-      </main>
+      </div>
     </MeContext>
+  );
+}
+
+function UserMenu({ me, busy, onLogOut }: { me: Me; busy: boolean; onLogOut: () => void }) {
+  return (
+    // Not modal: a small menu should not hide the page from screen readers.
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" disabled={busy}>
+          <span className="max-w-32 truncate sm:max-w-64">{me.name}</span>{" "}
+          <span className="font-normal text-muted-foreground">({me.role})</span>
+          <ChevronDownIcon aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto min-w-48">
+        <DropdownMenuLabel>{me.email}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onLogOut}>
+          <LogOutIcon aria-hidden />
+          Log out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Tells admins if questions and answers are recorded, or only facts such as tokens and cost. */
+function ContentLogging({ path }: { path: string }) {
+  const { data, error, reload } = useData<TraceMode>("/settings/tracing");
+  useEffect(() => reload(), [path, reload]); // somebody else may have changed it
+  if (!data && !error) return null;
+  // Without an answer, never claim that nothing is recorded.
+  const mode = data?.trace_content_mode;
+  const state = mode === "full" ? "on" : mode === "metadata" ? "off" : "unknown";
+  const meaning = {
+    on: "Traces record what people ask and what the AI answers",
+    off: "Traces record tokens, cost and time, but no questions or answers",
+    unknown: "This setting could not be loaded",
+  }[state];
+  const Icon = state === "off" ? EyeOffIcon : EyeIcon;
+  return (
+    <Badge
+      variant="outline"
+      className={`hidden sm:inline-flex ${state === "off" ? "" : "border-warning/60"}`}
+      title={meaning}
+    >
+      <Icon aria-hidden />
+      Content logging: {state}
+      <span className="sr-only">. {meaning}</span>
+    </Badge>
   );
 }
 

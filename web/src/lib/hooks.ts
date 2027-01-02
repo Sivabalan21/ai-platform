@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "./api";
 
 function textOf(error: unknown): string {
@@ -41,7 +41,10 @@ export function useData<T>(path: string | null) {
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const running = useRef(false); // at once, while "busy" waits for the next render
   const run = useCallback(async (action: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -49,10 +52,12 @@ export function useAction() {
     } catch (caught) {
       setError(textOf(caught));
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }, []);
-  return { busy, error, run };
+  const clearError = useCallback(() => setError(null), []);
+  return { busy, error, run, clearError };
 }
 
 function onHashChange(listener: () => void) {

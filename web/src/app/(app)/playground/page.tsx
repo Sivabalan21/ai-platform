@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Area, Button, Card, ErrorNotice, Field, Select } from "@/components/ui";
+import { Area, ErrorNotice, Field, PageTitle, Section, Select } from "@/components/blocks";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { json, send } from "@/lib/api";
 import { useAction, useData } from "@/lib/hooks";
 import { readEvents } from "@/lib/sse";
@@ -62,8 +64,8 @@ export default function PlaygroundPage() {
 
   return (
     <>
-      <h1 className="text-2xl font-semibold">Playground</h1>
-      <Card>
+      <PageTitle title="Playground">Send a prompt to a model and see what it answers.</PageTitle>
+      <Section>
         <form
           className="space-y-4"
           onSubmit={(event) => {
@@ -106,22 +108,25 @@ export default function PlaygroundPage() {
               {busy ? "Answering…" : "Send"}
             </Button>
             {busy && (
-              <Button look="plain" onClick={() => controller.current?.abort()}>
+              <Button type="button" variant="outline" onClick={() => controller.current?.abort()}>
                 Stop
               </Button>
             )}
           </div>
         </form>
-      </Card>
+      </Section>
       <ErrorNotice text={error} />
       {(answer || note) && (
-        <Card title="Answer">
+        <Section
+          title="Answer"
+          badge={<Badge variant="secondary">AI-generated, can be wrong</Badge>}
+        >
           {/* React shows this as plain text, so HTML from a model cannot run. */}
           <p data-testid="answer" className="text-sm leading-6 whitespace-pre-wrap">
             {answer}
           </p>
-          <p className="text-xs text-stone-500">{note}</p>
-        </Card>
+          <p className="text-xs text-muted-foreground">{note}</p>
+        </Section>
       )}
     </>
   );
