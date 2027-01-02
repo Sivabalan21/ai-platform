@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { ConfirmButton } from "@/components/confirm-button";
 import { RoleSelect } from "@/components/role-select";
 import { useCan, useMe } from "@/components/shell";
-import { Button, Card, ErrorNotice, Table } from "@/components/ui";
+import { DataTable, ErrorNotice, Section } from "@/components/blocks";
+import { Button } from "@/components/ui/button";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { api, json } from "@/lib/api";
 import { day } from "@/lib/format";
 import { useAction, useData } from "@/lib/hooks";
@@ -24,23 +27,25 @@ export default function MembersPage() {
       await api(`/members/${member.user_id}`, json("PATCH", { role }));
       members.reload();
     });
-  const remove = (member: Member) => {
-    if (!window.confirm(`Remove ${member.name} from ${me.organization_name}?`)) return;
-    void run(async () => {
+  const remove = (member: Member) =>
+    run(async () => {
       await api(`/members/${member.user_id}`, { method: "DELETE" });
       members.reload();
     });
-  };
 
   return (
-    <Card>
+    <Section>
       <ErrorNotice text={error ?? members.error ?? roles.error} />
-      <Table head={["Name", "Email", "Role", "Since", ""]}>
-        {members.data?.map((member) => (
-          <tr key={member.user_id}>
-            <td>{member.name}</td>
-            <td>{member.email}</td>
-            <td>
+      <DataTable
+        head={["Name", "Email", "Role", "Since", ""]}
+        rows={members.data}
+        empty="Nobody else here."
+      >
+        {(member) => (
+          <TableRow key={member.user_id}>
+            <TableCell>{member.name}</TableCell>
+            <TableCell>{member.email}</TableCell>
+            <TableCell>
               {/* Changing your own role could lock you out of this page. */}
               {canManage && roles.data && member.user_id !== me.user_id ? (
                 <RoleSelect
@@ -54,30 +59,35 @@ export default function MembersPage() {
               ) : (
                 member.role
               )}
-            </td>
-            <td>{day(member.joined_at)}</td>
-            <td>
+            </TableCell>
+            <TableCell>{day(member.joined_at)}</TableCell>
+            <TableCell>
               {canManage && member.user_id !== me.user_id && (
-                <Button look="danger" disabled={busy} onClick={() => remove(member)}>
-                  Remove
-                </Button>
+                <ConfirmButton
+                  label="Remove"
+                  title={`Remove ${member.name}?`}
+                  disabled={busy}
+                  onConfirm={() => remove(member)}
+                >
+                  They lose access to {me.organization_name} immediately.
+                </ConfirmButton>
               )}
-            </td>
-          </tr>
-        ))}
-      </Table>
+            </TableCell>
+          </TableRow>
+        )}
+      </DataTable>
       <div className="flex gap-2">
         {offset > 0 && (
-          <Button look="plain" onClick={() => setOffset(offset - PAGE)}>
+          <Button variant="outline" onClick={() => setOffset(offset - PAGE)}>
             Previous
           </Button>
         )}
         {members.data?.length === PAGE && (
-          <Button look="plain" onClick={() => setOffset(offset + PAGE)}>
+          <Button variant="outline" onClick={() => setOffset(offset + PAGE)}>
             Next
           </Button>
         )}
       </div>
-    </Card>
+    </Section>
   );
 }

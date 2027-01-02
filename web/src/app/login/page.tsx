@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ChooseOrganization } from "@/components/choose-organization";
-import { Button, Centered, ErrorNotice, Field, Notice } from "@/components/ui";
+import { Centered, ErrorNotice, Field, Notice } from "@/components/blocks";
+import { Button } from "@/components/ui/button";
 import { ApiError, session } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
 import type { Organization } from "@/lib/types";
@@ -23,16 +24,13 @@ export default function LoginPage() {
       </Suspense>
       <LoginForm />
       {/* Not a Link: this leaves our app for Google, so it must load a page. */}
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-      <a
-        href="/auth/google/login"
-        className="block rounded-md border border-stone-300 px-3 py-2 text-center text-sm font-medium hover:bg-stone-100 dark:border-stone-700 dark:hover:bg-stone-800"
-      >
-        Log in with Google
-      </a>
-      <p className="text-sm text-stone-500">
+      <Button variant="outline" className="w-full" asChild>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a href="/auth/google/login">Log in with Google</a>
+      </Button>
+      <p className="text-sm text-muted-foreground">
         New here?{" "}
-        <Link href="/signup" className="text-teal-700 underline dark:text-teal-400">
+        <Link href="/signup" className="text-primary underline underline-offset-4">
           Create an organization
         </Link>
       </p>

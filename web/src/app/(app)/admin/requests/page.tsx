@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { RoleSelect } from "@/components/role-select";
 import { useCan } from "@/components/shell";
-import { Button, Card, ErrorNotice, Notice, Table } from "@/components/ui";
+import { DataTable, ErrorNotice, Notice, Section } from "@/components/blocks";
+import { Button } from "@/components/ui/button";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { api, json } from "@/lib/api";
 import { day } from "@/lib/format";
 import { useAction, useData } from "@/lib/hooks";
@@ -22,21 +24,25 @@ export default function RequestsPage() {
     });
 
   return (
-    <Card>
+    <Section>
       <ErrorNotice text={error ?? requests.error ?? roles.error} />
       <Notice look="warning">
         We do not check emails yet. Anybody can type a colleague&apos;s address, so ask the person
         before you approve.
       </Notice>
-      <Table head={["Name", "Email", "Asked", "Role", ""]}>
-        {requests.data?.map((request) => {
+      <DataTable
+        head={["Name", "Email", "Asked", "Role", ""]}
+        rows={requests.data}
+        empty="Nobody is waiting for an answer."
+      >
+        {(request) => {
           const role = chosen[request.id] ?? "viewer";
           return (
-            <tr key={request.id}>
-              <td>{request.name}</td>
-              <td>{request.email}</td>
-              <td>{day(request.created_at)}</td>
-              <td>
+            <TableRow key={request.id}>
+              <TableCell>{request.name}</TableCell>
+              <TableCell>{request.email}</TableCell>
+              <TableCell>{day(request.created_at)}</TableCell>
+              <TableCell>
                 <RoleSelect
                   inTable
                   label={`Role for ${request.name}`}
@@ -44,8 +50,8 @@ export default function RequestsPage() {
                   value={role}
                   onChange={(name) => setChosen({ ...chosen, [request.id]: name })}
                 />
-              </td>
-              <td className="whitespace-nowrap">
+              </TableCell>
+              <TableCell>
                 <Button
                   disabled={busy || !roles.data}
                   onClick={() => answer(request.id, "approve", json("POST", { role }))}
@@ -53,20 +59,17 @@ export default function RequestsPage() {
                   Approve
                 </Button>{" "}
                 <Button
-                  look="danger"
+                  variant="outline"
                   disabled={busy}
                   onClick={() => answer(request.id, "reject", { method: "POST" })}
                 >
                   Reject
                 </Button>
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           );
-        })}
-      </Table>
-      {requests.data?.length === 0 && (
-        <p className="text-sm text-stone-500">Nobody is waiting for an answer.</p>
-      )}
-    </Card>
+        }}
+      </DataTable>
+    </Section>
   );
 }

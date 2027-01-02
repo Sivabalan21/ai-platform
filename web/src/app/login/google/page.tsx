@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChooseOrganization } from "@/components/choose-organization";
-import { Button, Centered, ErrorNotice, Field, Notice } from "@/components/ui";
+import { Centered, ErrorNotice, Field, Notice } from "@/components/blocks";
+import { Button } from "@/components/ui/button";
 import { ApiError, errorFrom, session } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
 import { forgetInvite, rememberedInvite } from "@/lib/invite";
@@ -86,7 +87,7 @@ export default function GoogleStepPage() {
           onAccept={(token) => finish("google-accept-invite", { invite_token: token })}
         />
       )}
-      <Link href="/login" className="block text-sm text-teal-700 underline dark:text-teal-400">
+      <Link href="/login" className="block text-sm text-primary underline underline-offset-4">
         Back to login
       </Link>
     </Centered>

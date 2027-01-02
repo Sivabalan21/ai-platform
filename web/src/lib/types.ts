@@ -20,13 +20,20 @@ export interface Project {
   name: string;
 }
 
+/** Who can read a document. Nothing else gives access, not even being an admin. */
+export const READERS = {
+  organization: "Everybody in the organization",
+  project: "People in the project",
+  people: "Uploader and chosen people",
+};
+
 export interface Document {
   id: string;
   project_id: string;
   name: string;
   size_bytes: number;
   created_at: string;
-  access: string;
+  access: keyof typeof READERS;
 }
 
 /** Money arrives as text, because a JavaScript number cannot hold every amount exactly. */
@@ -95,4 +102,10 @@ export interface JoinRequest {
 export interface JoinLink {
   token: string | null;
   created_at: string | null;
+}
+
+/** "full" also records what people ask and what the model answers. */
+export interface TraceMode {
+  trace_content_mode: "full" | "metadata";
+  is_default: boolean;
 }

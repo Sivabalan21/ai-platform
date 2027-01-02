@@ -89,13 +89,17 @@ test("a refused renewal ends the login, but an outage does not", async () => {
   expect((await backend("documents", { cookie: "refresh_token=good" })).status).toBe(200);
 });
 
-test.each(["auth/login", "auth/refresh", "auth/google/link", "documents/../auth/login", "docs"])(
-  "%s cannot be reached through the backend route",
-  async (path) => {
-    expect((await backend(path)).status).toBe(404);
-    expect(api).not.toHaveBeenCalled();
-  },
-);
+test.each([
+  "auth/login",
+  "auth/refresh",
+  "auth/google/link",
+  "documents/../auth/login",
+  "settings",
+  "docs",
+])("%s cannot be reached through the backend route", async (path) => {
+  expect((await backend(path)).status).toBe(404);
+  expect(api).not.toHaveBeenCalled();
+});
 
 test("other websites cannot change anything", async () => {
   for (const origin of ["http://evil.test", "http://app.test:3000", "null"]) {

@@ -1,5 +1,5 @@
 import type { Organization } from "@/lib/types";
-import { Button } from "./ui";
+import { Button } from "./ui/button";
 
 export function ChooseOrganization(props: {
   organizations: Organization[];
@@ -12,8 +12,8 @@ export function ChooseOrganization(props: {
       {props.organizations.map((organization) => (
         <Button
           key={organization.id}
-          look="plain"
-          className="w-full text-left"
+          variant="outline"
+          className="w-full justify-start"
           disabled={props.busy}
           onClick={() => props.onChoose(organization.id)}
         >

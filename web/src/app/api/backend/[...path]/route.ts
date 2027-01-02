@@ -14,6 +14,7 @@ const ALLOWED = [
   /^(projects|documents|members|permissions|roles|invites|join-link|join-requests)(\/|$)/,
   /^gateway\/(models|test)$/,
   /^usage$/,
+  /^settings\/tracing$/,
 ];
 const PASSED_BACK = ["content-type", "retry-after", "x-accel-buffering"];
 

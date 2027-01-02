@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AccountForm } from "@/components/account-form";
-import { Centered, Notice } from "@/components/ui";
+import { Centered, Notice } from "@/components/blocks";
 import { api, json } from "@/lib/api";
 import { useHash } from "@/lib/hooks";
 

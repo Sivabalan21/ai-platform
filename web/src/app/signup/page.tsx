@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { AccountForm } from "@/components/account-form";
-import { Centered } from "@/components/ui";
+import { Centered } from "@/components/blocks";
 import { api, json } from "@/lib/api";
 
 export default function SignupPage() {

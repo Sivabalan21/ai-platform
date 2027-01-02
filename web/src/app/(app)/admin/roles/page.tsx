@@ -1,8 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { ConfirmButton } from "@/components/confirm-button";
 import { useCan, useMe } from "@/components/shell";
-import { Button, Card, ErrorNotice, Field } from "@/components/ui";
+import { ErrorNotice, Field, Section } from "@/components/blocks";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { api, json } from "@/lib/api";
 import { useAction, useData } from "@/lib/hooks";
 import type { Permission, Role } from "@/lib/types";
@@ -21,13 +24,11 @@ export default function RolesPage() {
   const { busy, error, run } = useAction();
   const [draft, setDraft] = useState<Draft | null>(null);
 
-  const remove = (role: Role) => {
-    if (!window.confirm(`Delete the role ${role.name}?`)) return;
-    void run(async () => {
+  const remove = (role: Role) =>
+    run(async () => {
       await api(`/roles/${role.id}`, { method: "DELETE" });
       roles.reload();
     });
-  };
 
   return (
     <>
@@ -48,12 +49,24 @@ export default function RolesPage() {
         />
       )}
       {roles.data?.map((role) => (
-        <Card key={role.id} title={role.built_in ? `${role.name} (built in)` : role.name}>
-          <p className="text-sm text-stone-500">{role.permissions.join(", ") || "Nothing"}</p>
+        <Section
+          key={role.id}
+          title={role.name}
+          badge={role.built_in && <Badge variant="secondary">built in</Badge>}
+        >
+          <ul aria-label="Permissions" className="flex flex-wrap gap-1.5">
+            {role.permissions.map((permission) => (
+              <li key={permission}>
+                <Badge variant="outline" className="font-mono font-normal">
+                  {permission}
+                </Badge>
+              </li>
+            ))}
+          </ul>
           {canManage && !draft && (
             <div className="flex gap-2">
               <Button
-                look="plain"
+                variant="outline"
                 onClick={() =>
                   setDraft({ name: `${role.name} copy`, permissions: role.permissions })
                 }
@@ -62,17 +75,22 @@ export default function RolesPage() {
               </Button>
               {!role.built_in && (
                 <>
-                  <Button look="plain" onClick={() => setDraft(role)}>
+                  <Button variant="outline" onClick={() => setDraft(role)}>
                     Edit
                   </Button>
-                  <Button look="danger" disabled={busy} onClick={() => remove(role)}>
-                    Delete
-                  </Button>
+                  <ConfirmButton
+                    label="Delete"
+                    title={`Delete the role ${role.name}?`}
+                    disabled={busy}
+                    onConfirm={() => remove(role)}
+                  >
+                    This cannot be undone.
+                  </ConfirmButton>
                 </>
               )}
             </div>
           )}
-        </Card>
+        </Section>
       ))}
     </>
   );
@@ -97,7 +115,7 @@ function RoleForm(props: {
   };
 
   return (
-    <Card title={id ? `Edit ${props.draft.name}` : "New role"}>
+    <Section title={id ? `Edit ${props.draft.name}` : "New role"}>
       <form
         className="space-y-4"
         onSubmit={(event) => {
@@ -123,14 +141,14 @@ function RoleForm(props: {
             <label key={permission.name} className="flex items-start gap-2">
               <input
                 type="checkbox"
-                className="mt-1"
+                className="mt-0.5 size-4 accent-primary"
                 checked={chosen.has(permission.name)}
                 disabled={!mine.includes(permission.name)}
                 onChange={() => toggle(permission.name)}
               />
               <span>
-                <code>{permission.name}</code>{" "}
-                <span className="text-stone-500">{permission.description}</span>
+                <code className="text-xs">{permission.name}</code>{" "}
+                <span className="text-muted-foreground">{permission.description}</span>
               </span>
             </label>
           ))}
@@ -139,11 +157,11 @@ function RoleForm(props: {
           <Button type="submit" disabled={busy}>
             Save
           </Button>
-          <Button look="plain" onClick={props.onCancel}>
+          <Button type="button" variant="outline" onClick={props.onCancel}>
             Cancel
           </Button>
         </div>
       </form>
-    </Card>
+    </Section>
   );
 }

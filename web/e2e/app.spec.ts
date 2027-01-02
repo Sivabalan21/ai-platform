@@ -12,6 +12,14 @@ async function logIn(page: Page, email: string, password = PASSWORD) {
   await page.getByRole("button", { name: "Log in" }).click();
 }
 
+async function logOut(page: Page) {
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: /\(\w+\)/ })
+    .click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+}
+
 // Only ours. Next.js has a hidden alert outside of main, for screen readers.
 const alerts = (page: Page) => page.getByRole("main").getByRole("alert");
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, level: 1 });
@@ -46,7 +54,7 @@ test("wrong password, login, upload, download and logout", async ({ page, contex
   expect(file.suggestedFilename()).toBe("a report.txt");
   expect((await readFile(await file.path())).equals(content)).toBe(true);
 
-  await page.getByRole("button", { name: "Log out" }).click();
+  await logOut(page);
   await expect(heading(page, "Log in")).toBeVisible();
   await page.goto("/documents");
   await expect(heading(page, "Log in")).toBeVisible();
@@ -102,9 +110,10 @@ test("Stop ends the work of the model too", async ({ page, request }) => {
 test("an admin sees the budget warning, and a viewer sees no costs", async ({ page }) => {
   await logIn(page, "hana@acme-b.test");
   await expect(page.getByText("The AI budget is almost used up.")).toContainText("$8.50 of $10.00");
+  await expect(page.getByText("Content logging: off")).toBeVisible();
   await page.getByRole("link", { name: "Usage" }).click();
   await expect(page.getByText("85% used")).toBeVisible();
-  await page.getByRole("button", { name: "Log out" }).click();
+  await logOut(page);
 
   await logIn(page, "mateo@acme-b.test");
   await expect(heading(page, "Documents")).toBeVisible();
@@ -112,13 +121,13 @@ test("an admin sees the budget warning, and a viewer sees no costs", async ({ pa
     await expect(page.getByRole("link", { name })).toHaveCount(0);
   }
   await expect(page.getByText("The AI budget")).toHaveCount(0);
+  await expect(page.getByText("Content logging")).toHaveCount(0);
   await page.goto("/usage"); // typing the address does not help
   await expect(alerts(page)).toContainText(/permission|allowed/i);
   await expect(page.getByText("$8.50")).toHaveCount(0);
 });
 
 test("an admin manages roles, invites, join requests and members", async ({ page, browser }) => {
-  page.on("dialog", (dialog) => void dialog.accept());
   await logIn(page, "hana@acme-b.test");
   await page.getByRole("link", { name: "People" }).click();
 
@@ -134,8 +143,8 @@ test("an admin manages roles, invites, join requests and members", async ({ page
   await auditor.getByRole("button", { name: "Edit" }).click();
   await page.getByRole("checkbox", { name: /members:read/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(auditor).toContainText("members:read, usage:read");
-  const builtIn = page.locator("section", { hasText: "viewer (built in)" });
+  await expect(auditor).toContainText("members:read");
+  const builtIn = page.locator("section", { hasText: "viewerbuilt in" });
   await expect(builtIn.getByRole("button", { name: "Copy" })).toBeVisible();
   await expect(builtIn.getByRole("button", { name: "Edit" })).toHaveCount(0);
 
@@ -157,7 +166,7 @@ test("an admin manages roles, invites, join requests and members", async ({ page
   await expect(visitor.getByText("Your account is ready")).toBeVisible();
   await logIn(visitor, "nora@example.com", NEW_PASSWORD);
   await expect(visitor.getByRole("banner")).toContainText("Nora (auditor)");
-  await visitor.getByRole("button", { name: "Log out" }).click();
+  await logOut(visitor);
   await expect(heading(visitor, "Log in")).toBeVisible();
 
   for (const name of ["Olaf", "Petra"]) {
@@ -183,6 +192,11 @@ test("an admin manages roles, invites, join requests and members", async ({ page
   await visitor.reload();
   await expect(visitor.getByRole("banner")).toContainText("Olaf (engineer)");
   await olaf.getByRole("button", { name: "Remove" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Remove Olaf?" });
+  await dialog.getByRole("button", { name: "Keep it" }).click();
+  await expect(olaf).toHaveCount(1);
+  await olaf.getByRole("button", { name: "Remove" }).click();
+  await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(olaf).toHaveCount(0);
   await visitor.reload();
   await expect(heading(visitor, "Log in")).toBeVisible();
