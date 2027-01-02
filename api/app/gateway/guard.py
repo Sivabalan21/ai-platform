@@ -17,6 +17,7 @@ from app.core.config import Settings
 from app.gateway.budget import (
     Budget,
     BudgetExceededError,
+    NoBudgetError,
     month_start,
     next_month_start,
     spent,
@@ -129,6 +130,8 @@ class TenantGuard:
         # Calls that are running now are not in the ledger yet, so the total can end a little above
         # the budget. The limit of tokens per minute keeps that small. Free models always work.
         if limits.budget.status == "blocked" and cost_usd(model, estimate) > 0:
+            if limits.budget.limit_usd == 0:
+                raise NoBudgetError
             raise BudgetExceededError(next_month_start(self.now()))
         tokens = Take(
             f"limit:llm-tokens:{caller.org_id}", limits.tokens_per_minute, total_tokens(estimate)

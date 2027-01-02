@@ -166,3 +166,25 @@ async def test_usage_of_a_new_organization(client: AsyncClient, log_in_as: LogIn
     await log_in_as("admin")
     usage = (await client.get("/usage")).json()
     assert (usage["spent_usd"], usage["budget_usd"], usage["by_day"]) == ("0", "10", [])
+
+
+async def test_signing_up_again_gives_no_money_to_spend(
+    app: FastAPI, client: AsyncClient, tenants: Tenants
+) -> None:
+    """Otherwise every new organization would be another budget."""
+    password = "a long test phrase"  # noqa: S105  # pragma: allowlist secret
+    person = {"email": "new@example.com", "password": password}
+    names = {"organization_name": "New", "name": "New"}
+    assert (await client.post("/auth/signup", json=person | names)).status_code == 201
+    login = (await client.post("/auth/login", json=person)).json()
+    client.headers["Authorization"] = f"Bearer {login['access_token']}"
+
+    provider = use_fake(app, ANSWER)
+    response = await client.post("/gateway/test", json=BODY)
+    assert response.status_code == 402
+    assert "not switched on" in response.json()["detail"]
+    assert provider.requests == []
+
+    app.state.gateway.providers = {"ollama": provider}
+    [free] = [name for name, model in load_models().items() if model.provider == "ollama"]
+    assert (await client.post("/gateway/test", json=BODY | {"model": free})).status_code == 200

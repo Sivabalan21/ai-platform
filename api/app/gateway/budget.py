@@ -14,6 +14,10 @@ WARN_AT = Decimal("0.8")
 BudgetStatus = Literal["ok", "warning", "blocked"]
 
 
+class NoBudgetError(Exception):
+    """The budget is 0, as for every organization that just signed up."""
+
+
 class BudgetExceededError(Exception):
     def __init__(self, resets_at: datetime) -> None:
         super().__init__("the monthly budget is used up")

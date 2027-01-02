@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.auth.context import AuthDep
 from app.auth.fields import RequestBody
 from app.auth.permissions import require_permission_briefly
-from app.gateway.budget import BudgetExceededError
+from app.gateway.budget import BudgetExceededError, NoBudgetError
 from app.gateway.calls import Caller
 from app.gateway.cost import cost_usd
 from app.gateway.dependencies import GatewayDep
@@ -68,6 +68,11 @@ def gateway_errors() -> Iterator[None]:
     except ProviderOffError:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "The provider of this model is not configured"
+        ) from None
+    except NoBudgetError:
+        raise HTTPException(
+            status.HTTP_402_PAYMENT_REQUIRED,
+            "Paid AI models are not switched on for your organization yet",
         ) from None
     except BudgetExceededError as error:
         # Not 429: clients retry that, and waiting a minute does not help here.
