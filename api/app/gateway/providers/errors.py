@@ -31,6 +31,7 @@ KIND_BY_STATUS: dict[int, ErrorKind] = {
     408: "timeout",
     429: "rate_limited",
     504: "timeout",
+    524: "timeout",  # from Cloudflare, which many services use
 }
 
 

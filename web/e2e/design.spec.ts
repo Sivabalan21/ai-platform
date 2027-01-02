@@ -28,7 +28,7 @@ test("a form stays open with its values when sending fails or is cancelled", asy
   await upload.getByRole("button", { name: "Cancel" }).click();
   await expect(upload.getByRole("button", { name: "Upload" })).toBeEnabled();
   await expect(upload.getByRole("alert")).toHaveCount(0);
-  await expect(upload.getByRole("status")).toContainText("it may already be saved");
+  await expect(upload.getByRole("status")).toContainText("It may already be saved");
   await page.keyboard.press("Escape");
   await expect(upload).toHaveCount(0);
 });

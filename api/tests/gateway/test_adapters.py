@@ -352,6 +352,7 @@ async def call(provider: Provider, *, stream: bool) -> tuple[list[StreamEvent], 
         (429, "rate_limited"),
         (500, "unavailable"),
         (529, "unavailable"),
+        (524, "timeout"),
     ],
 )
 async def test_status_decides_the_kind(

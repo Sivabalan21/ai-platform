@@ -25,6 +25,9 @@ RETRYABLE: frozenset[ErrorKind] = frozenset({"rate_limited", "timeout", "unavail
 REFUSED: frozenset[ErrorKind] = frozenset(
     {"rate_limited", "invalid_request", "authentication", "out_of_credit"}
 )
+# The provider itself says that it failed or has no room. Others, such as 502 and 524, can come from
+# a proxy in between, after the model did the work.
+FAILED_STATUS = frozenset({500, 503, 529})
 
 
 def replace_broken_characters(text: str) -> str:
@@ -122,5 +125,5 @@ class ProviderError(Exception):
     @property
     def may_be_charged(self) -> bool:
         """After a timeout or a lost connection, the provider may have written a whole answer."""
-        broken = self.kind == "unavailable" and self.status is not None and self.status >= 500
-        return not (self.never_sent or broken or self.kind in REFUSED)
+        free = self.never_sent or self.kind in REFUSED or self.status in FAILED_STATUS
+        return not free

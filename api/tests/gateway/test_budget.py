@@ -175,6 +175,7 @@ LOST_CONNECTION = failed("unavailable")
         ([failed("timeout", never_sent=True)] * 3, True),
         ([LOST_CONNECTION] * 3, False),  # it may have written an answer that never reached us
         ([failed("timeout", 504)] * 3, False),
+        ([failed("unavailable", 502)] * 3, False),  # a proxy may have lost the answer
         ([TIMEOUT, OVERLOADED, NO_CONNECTION], False),  # the first one may be on the bill
     ],
 )

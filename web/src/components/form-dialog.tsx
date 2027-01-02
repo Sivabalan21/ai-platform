@@ -36,6 +36,7 @@ export function FormDialog(props: {
       open={open}
       onOpenChange={(next) => {
         if (busy) return;
+        if (cancelled) props.onCancel(); // by now the list shows if it was saved after all
         clearError();
         setCancelled(false);
         setOpen(next);
@@ -72,7 +73,8 @@ export function FormDialog(props: {
           <ErrorNotice text={error} />
           {cancelled && (
             <Notice>
-              Cancelled. Check the list before you try again: it may already be saved.
+              Cancelled. It may already be saved, so close this and check the list before you try
+              again.
             </Notice>
           )}
           {props.children}

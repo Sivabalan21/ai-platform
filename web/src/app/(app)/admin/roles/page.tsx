@@ -83,7 +83,11 @@ export default function RolesPage() {
               </Button>
               {!role.built_in && (
                 <>
-                  <Button variant="outline" onClick={() => setDraft(role)}>
+                  <Button
+                    variant="outline" // The API refuses changes to a role that can do more than the person.
+                    disabled={role.permissions.some((name) => !mine.includes(name))}
+                    onClick={() => setDraft(role)}
+                  >
                     Edit
                   </Button>
                   <ConfirmButton
@@ -151,7 +155,7 @@ function RoleForm(props: {
                 type="checkbox"
                 className="mt-0.5 size-4 accent-primary"
                 checked={chosen.has(permission.name)}
-                disabled={!mine.includes(permission.name) && !chosen.has(permission.name)}
+                disabled={!mine.includes(permission.name)}
                 onChange={() => toggle(permission.name)}
               />
               <span>
