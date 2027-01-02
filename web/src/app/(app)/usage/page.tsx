@@ -20,7 +20,7 @@ export default function UsagePage() {
 
 function Report({ usage }: { usage: Usage }) {
   const budget = Number(usage.budget_usd);
-  const percent = budget > 0 ? Math.round((Number(usage.spent_usd) / budget) * 100) : 100;
+  const percent = budget > 0 ? Math.round((Number(usage.spent_usd) / budget) * 100) : 0;
   return (
     <>
       <Card title={`Since ${day(usage.month_start)}`}>

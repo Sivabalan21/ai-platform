@@ -92,6 +92,9 @@ export function Shell({ children }: { children: ReactNode }) {
 function BudgetNotice() {
   const { data: usage } = useData<Usage>("/usage");
   if (!usage || usage.status === "ok") return null;
+  if (Number(usage.budget_usd) === 0) {
+    return <Notice>Paid AI models are not switched on for your organization yet.</Notice>;
+  }
   const blocked = usage.status === "blocked";
   return (
     <Notice look={blocked ? "error" : "warning"}>
